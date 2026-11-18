@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -87,6 +88,21 @@ class InsiderTrade(_Record):
     amendment: bool  # from an amended filing (4/A), which restates the original's trades
     security: str
     url: str
+
+
+type EventKind = Literal["results", "ex_dividend", "dividend", "guidance", "event"]
+
+
+class CalendarEvent(_Record):
+    """A dated event for a company: a results day, an ex-dividend date and the like."""
+
+    slug: str
+    source: str  # yahoo (Yahoo Finance's estimates) or research (our own notes)
+    kind: EventKind
+    date: date
+    title: str
+    confirmed: bool  # announced by the company; Yahoo's dates are estimates
+    url: str | None
 
 
 @dataclass(frozen=True)

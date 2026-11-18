@@ -8,6 +8,7 @@ file free for ``wl refresh`` in another process. Watchlist changes go through ``
 from __future__ import annotations
 
 import threading
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -72,8 +73,11 @@ TABLES = {
     "directors' dealings (source); person, role, trade_type (buy, sale, award, exercise ...), "
     "shares, price, value and value_eur, planned (10b5-1 plan, US only), derivative (options "
     "and units, not shares); an amended Form 4 replaces the original's lines",
+    "calendar": "one row per dated event per company: kind results, ex_dividend or dividend; "
+    "source yahoo (Yahoo Finance's estimates, confirmed false); past results rows are the days "
+    "each company reported",
 }
-SignalCategory = Literal["price", "fundamental", "insider", "filing"]
+SignalCategory = Literal["price", "fundamental", "insider", "filing", "calendar"]
 
 # MCP Apps views: one self-contained page, built from ui/ by `just ui`, drawn in hosts that
 # render apps (Claude Desktop); other clients get the same results as text
@@ -89,8 +93,8 @@ _SPEC_ROOTS = ("mark", "layer", "concat", "hconcat", "vconcat", "facet", "repeat
 
 _INSTRUCTIONS = """\
 A personal stock watchlist: prices, ECB FX rates, figures from annual reports (SEC, ESEF or
-hand-entered), filings, exchange announcements and insider trades for a list of companies,
-identified by slug.
+hand-entered), filings, exchange announcements, insider trades and results dates for a list of
+companies, identified by slug.
 Start with `companies` or `valuation`; for what changed or deserves attention, `signals`.
 `financials` gives one company's history in millions of its reporting currency. For anything
 else, call `describe` and then `query` with DuckDB SQL.
@@ -198,23 +202,29 @@ def price_history(store: Store, slug: str, days: int) -> Row:
     }
 
 
-def signals_of(
-    store: Store,
-    slugs: list[str] | None,
-    days: int,
-    category: SignalCategory | None,
-    today: date,
-) -> list[Row]:
-    """Events from the last `days` days and every standing condition, events first."""
+@dataclass(frozen=True)
+class SignalFilter:
+    """Which signals to list: some companies, one category, and how far back and ahead."""
+
+    slugs: list[str] | None = None
+    category: SignalCategory | None = None
+    days: int = 30  # events from this many days back
+    ahead: int = 30  # to this many days on (calendar dates)
+
+
+def signals_of(store: Store, wanted: SignalFilter, today: date) -> list[Row]:
+    """Every standing condition, then the events in the window, the furthest ahead first."""
+    slugs, category = wanted.slugs, wanted.category
     for slug in slugs or ():
         _check_slug(store, slug)
     rows = store.query(
         "SELECT slug, name, date, category, kind, title, value, standing, url, source "
         "FROM signals WHERE (standing OR date > ?::DATE - ?::INTEGER) "
+        "AND date <= ?::DATE + ?::INTEGER "
         "AND (?::VARCHAR IS NULL OR category = ?) "
         "AND (?::VARCHAR[] IS NULL OR list_contains(?, slug)) "
         "ORDER BY standing, date DESC, slug, kind",
-        [today, max(days, 1), category, category, slugs, slugs],
+        [today, max(wanted.days, 1), today, max(wanted.ahead, 0), category, category, slugs, slugs],
     )
     return [_cleaned(row) for row in rows]
 
@@ -444,6 +454,7 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         slugs: list[str] | None = None,
         days: int = 30,
         category: SignalCategory | None = None,
+        ahead: int = 30,
     ) -> list[dict[str, object]]:
         """List what deserves attention: notable events and standing conditions per company.
 
@@ -455,15 +466,19 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         from EUR 250k, value in EUR; Oslo and Nasdaq Nordic insider notices, without amounts)
         and filing (SEC 8-Ks with their items, new reports, 13D/13G 5%-holder schedules; Oslo
         and Nasdaq Nordic inside information, financial reports and major-shareholding
-        notices). url links the filing or announcement.
+        notices) and calendar (results days, ex-dividend and dividend dates; Yahoo's dates are
+        estimates, and a past results row is the day the company reported). url links the
+        filing, announcement or source.
         Each row has a kind, a one-line title and the value behind it. standing true means a
         condition that holds as of the latest data and is always returned; false means an
-        event on its date, returned when within the last `days` days. Check the data's date
-        before calling it current. The detail behind them: price_signals,
-        fundamental_signals, insider_trades and raw_filings (via `query`).
+        event on its date, returned from `days` days back to `ahead` days on (for "who
+        reports in the next two weeks?", category calendar with ahead 14). Check the data's
+        date before calling it current. The detail behind them: price_signals,
+        fundamental_signals, insider_trades, raw_filings and calendar (via `query`).
         """
         today = datetime.now(UTC).date()
-        return read(lambda store: signals_of(store, slugs, days, category, today))
+        wanted = SignalFilter(slugs, category, days, ahead)
+        return read(lambda store: signals_of(store, wanted, today))
 
     @server.tool(annotations=_READ)
     def gaps() -> list[dict[str, object]]:
@@ -488,10 +503,10 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
 
     @server.tool(annotations=_REFRESH)
     def refresh(what: Job | None = None) -> list[str]:
-        """Fetch fresh fx, prices, financials, filings and/or insider trades; rebuild the marts.
+        """Fetch fresh fx, prices, financials, filings, insider trades and/or results dates.
 
-        Takes a minute or two and rewrites the local data. Only call it when the user asks for
-        fresh data. Leave `what` empty to refresh everything.
+        Takes a minute or two, rewrites the local data and rebuilds the marts. Only call it
+        when the user asks for fresh data. Leave `what` empty to refresh everything.
         """
         with lock:
             return refresh_data(settings, what)

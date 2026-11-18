@@ -33,6 +33,7 @@ class What(StrEnum):
     FINANCIALS = Job.FINANCIALS.value
     FILINGS = Job.FILINGS.value
     INSIDERS = Job.INSIDERS.value
+    CALENDAR = Job.CALENDAR.value
 
 
 @app.callback()

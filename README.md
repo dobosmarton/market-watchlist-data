@@ -16,12 +16,13 @@ watchlist.yaml                 companies, identifiers, and the data source for e
       ▼
 src/wl/sources/                Frankfurter (ECB FX), Twelve Data, Yahoo, Euronext, SEC EDGAR,
                                filings.xbrl.org, hand-entered financials/<slug>.yaml,
-                               BaFin, Oslo NewsWeb, Nasdaq Nordic news
-      │  typed records: FxRate, PriceBar, Fact, Filing, InsiderTrade
+                               BaFin, Oslo NewsWeb, Nasdaq Nordic news, Yahoo's calendar
+      │  typed records: FxRate, PriceBar, Fact, Filing, InsiderTrade, CalendarEvent
       ▼
 raw_fx, raw_prices,            DuckDB file, or DuckLake (SQLite catalog + Parquet)
 raw_facts, raw_filings,
-raw_insider_trades, companies
+raw_insider_trades,
+raw_calendar, companies
       │  concept_map: US-GAAP, IFRS and manual tags → one concept set
       ▼
 marts.fin_annual,              SQLMesh view models in src/wl/transform/, built after
@@ -33,10 +34,12 @@ exports/valuation.json         read by the dashboard;  wl mcp: the same marts fo
 exports/financials.json
 ```
 
-1. **Refresh** (`wl refresh`) fetches FX, prices, financials, filings and announcements, and
-   insider trades company by company. If one company fails, it is reported and the others still load.
-   Financials are replaced in full for each company, since the sources return full history;
-   everything else is upserted, and only Form 4s not stored yet are fetched.
+1. **Refresh** (`wl refresh`) fetches FX, prices, financials, filings and announcements,
+   insider trades and results dates company by company. If one company fails, it is reported
+   and the others still load. Financials are replaced in full for each company, since the
+   sources return full history; a company's upcoming dates are replaced too, while past ones
+   stay as the record of when it reported. Everything else is upserted, and only Form 4s not
+   stored yet are fetched.
 2. **Marts** (`wl build`, also run by `refresh` and `export`). SQLMesh builds the views in the
    `marts` schema. `fin_annual` picks one value per concept and fiscal year (year-long periods only,
    in the reporting currency) and derives debt, operating margin, free cash flow and EBITDA.
@@ -98,7 +101,7 @@ like "which companies have net cash and trade below 10× EV/EBITDA?".
 |---|---|
 | `companies` | the watchlist entries from `watchlist.yaml`, optionally one group |
 | `valuation` | price, 52-week range, market cap and ratios, as in `valuation.json` |
-| `signals` | what deserves attention: price and fundamental events and conditions per company |
+| `signals` | what deserves attention: price, fundamental, insider and filing events and conditions per company, and results dates ahead |
 | `financials` | one company's annual figures in millions of its reporting currency, plus the TTM figures `valuation` uses |
 | `prices` | daily closes and volumes for the last N days (a year by default) |
 | `gaps` | figures missing from each company's latest fiscal year, or a year out of date |
@@ -133,10 +136,15 @@ thing worth a look, computed from the stored data whenever the marts build.
 - filing: each 8-K with its items named (results, officer change, deal ...), a new 10-K, 10-Q,
   20-F or 40-F, and 13D/13G filings by holders of 5% or more; for Oslo and Nasdaq Nordic
   listings, inside information, financial reports, major-shareholding notices and other
-  announcements (not invitations, buy-back reports or share counts). Each links its source.
+  announcements (not invitations, buy-back reports or share counts). Each links its source;
+- calendar: results days and ex-dividend and dividend dates from Yahoo Finance. `signals`
+  shows them up to `ahead` days on (30 by default), so "who reports in the next two weeks?"
+  is one call. Yahoo's dates are estimates, and once a company has reported Yahoo keeps that
+  day until it knows the next one, so a past results row is the day it reported.
 
 The thresholds sit at the top of `transform/models/signals.sql`, and the detail behind them is
-in the `price_signals`, `fundamental_signals` and `insider_trades` views and `raw_filings`.
+in the `price_signals`, `fundamental_signals`, `insider_trades` and `calendar` views and
+`raw_filings`.
 
 **Charts.** In Claude Desktop, `prices`, `financials` and `valuation` render as charts in the
 conversation, through [MCP Apps](https://modelcontextprotocol.io/specification/draft/extensions/apps):
@@ -200,7 +208,7 @@ on a Mac and on a VPS.
 
 | Command | What it does |
 |---|---|
-| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders]` | fetch data, then rebuild the marts |
+| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders\|calendar]` | fetch data, then rebuild the marts |
 | `wl export` | write the dashboard JSON files |
 | `wl mcp` | serve the data to Claude over MCP (stdio) |
 | `wl gaps` | concepts missing from each company's latest fiscal year, and years out of date |
@@ -238,6 +246,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | ESEF financials | ESEF filings via filings.xbrl.org | EU/EEA issuers that file in ESEF | none |
 | US prices | Twelve Data `time_series` | US listings | free API key (8 req/min, 800/day) |
 | European prices | Yahoo via yfinance (`yahoo` extra) | any exchange Yahoo covers | none; unofficial, personal use |
+| Results and dividend dates | Yahoo's calendar via yfinance (`yahoo` extra) | any company with a Yahoo symbol; estimates | none; unofficial, personal use |
 | Euronext prices | live.euronext.com price history download | Amsterdam, Brussels, Dublin, Lisbon, Milan, Oslo, Paris (needs the ISIN) | none |
 | Manual financials | `financials/<slug>.yaml`, typed in from the annual report | any company, alone or for years its filings lack | none |
 | LEI lookup | GLEIF | all | none |

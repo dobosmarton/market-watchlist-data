@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from wl.config import Company
-    from wl.models import Fact, Filing, FxRate, InsiderTrade, PriceBar
+    from wl.models import CalendarEvent, Fact, Filing, FxRate, InsiderTrade, PriceBar
     from wl.settings import Settings
 
 type Row = dict[str, object]
@@ -59,6 +59,12 @@ CREATE TABLE IF NOT EXISTS raw_insider_trades (
     planned BOOLEAN NOT NULL, derivative BOOLEAN NOT NULL, amendment BOOLEAN NOT NULL,
     security VARCHAR NOT NULL, url VARCHAR NOT NULL, fetched_at TIMESTAMP NOT NULL,
     PRIMARY KEY (slug, source, id, line)
+);
+CREATE TABLE IF NOT EXISTS raw_calendar (
+    slug VARCHAR NOT NULL, source VARCHAR NOT NULL, kind VARCHAR NOT NULL, date DATE NOT NULL,
+    title VARCHAR NOT NULL, confirmed BOOLEAN NOT NULL, url VARCHAR,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (slug, source, kind, date)
 );
 CREATE TABLE IF NOT EXISTS concept_map (
     concept VARCHAR NOT NULL, taxonomy VARCHAR NOT NULL, tag VARCHAR NOT NULL,
@@ -131,10 +137,31 @@ class Store:
     def upsert_insider_trades(self, trades: Sequence[InsiderTrade]) -> int:
         return self._write("INSERT OR REPLACE INTO raw_insider_trades", trades)
 
+    def replace_upcoming_calendar(
+        self, slug: str, source: str, events: Sequence[CalendarEvent], today: date
+    ) -> int:
+        """Replace a source's events from today on; earlier ones stay as the record of the past.
+
+        A date the source moved leaves nothing behind, and a day it no longer lists is dropped.
+        """
+        with self._transaction():
+            self._con.execute(
+                "DELETE FROM raw_calendar WHERE slug = ? AND source = ? AND date >= ?",
+                [slug, source, today],
+            )
+            return self._write("INSERT OR REPLACE INTO raw_calendar", events)
+
     def delete_company(self, slug: str) -> None:
         """Drop a company's data (it left the watchlist, or its add was undone)."""
         with self._transaction():
-            for table in ("raw_prices", "raw_facts", "raw_filings", "raw_insider_trades"):
+            tables = (
+                "raw_prices",
+                "raw_facts",
+                "raw_filings",
+                "raw_insider_trades",
+                "raw_calendar",
+            )
+            for table in tables:
                 self._con.execute(f"DELETE FROM {table} WHERE slug = ?", [slug])  # noqa: S608
 
     def _write(self, insert_into: str, records: Sequence[BaseModel]) -> int:

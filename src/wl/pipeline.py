@@ -6,6 +6,7 @@ Per-company jobs report a company's failure and carry on; one company never stop
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from enum import StrEnum
 from functools import partial
 from typing import TYPE_CHECKING, Protocol
@@ -16,7 +17,7 @@ from wl.config import Watchlist
 from wl.http import make_client
 from wl.log import get_logger
 from wl.marts import build_marts
-from wl.models import DateRange, Fact, Filing, InsiderTrade, PriceBar
+from wl.models import CalendarEvent, DateRange, Fact, Filing, InsiderTrade, PriceBar
 from wl.signal_sources import (
     UNCOVERED,
     WITH_FILINGS,
@@ -25,7 +26,7 @@ from wl.signal_sources import (
     filings_source,
     insiders_source,
 )
-from wl.sources import bafin, edgar, fx, nasdaq_nordic, newsweb
+from wl.sources import bafin, edgar, fx, nasdaq_nordic, newsweb, yahoo_calendar
 from wl.sources.bafin import BafinProvider
 from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.sources.edgar import EdgarFilingsProvider, EdgarInsidersProvider
@@ -35,6 +36,7 @@ from wl.sources.nasdaq_nordic import NasdaqNordicProvider
 from wl.sources.newsweb import NewswebProvider
 from wl.sources.prices import EuronextProvider, TwelveDataProvider, YahooProvider
 from wl.sources.sec import SecProvider
+from wl.sources.yahoo_calendar import YahooCalendarProvider
 from wl.store import Store
 
 if TYPE_CHECKING:
@@ -54,9 +56,10 @@ class Job(StrEnum):
     FINANCIALS = "financials"
     FILINGS = "filings"
     INSIDERS = "insiders"
+    CALENDAR = "calendar"
 
 
-# What a watchlist change fetches for its company; filings and insiders wait for a refresh.
+# What a watchlist change fetches for its company; the other jobs wait for a refresh.
 CORE_JOBS = (Job.FX, Job.PRICES, Job.FINANCIALS)
 
 
@@ -226,12 +229,22 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
         },
         write=lambda _company, trades: store.upsert_insider_trades(trades),
     )
+    today = datetime.now(UTC).date()
+    calendar = CompanyJob[CalendarEvent](
+        Job.CALENDAR,
+        source_of=lambda _company: yahoo_calendar.SOURCE,
+        providers={yahoo_calendar.SOURCE: YahooCalendarProvider()},
+        write=lambda company, events: store.replace_upcoming_calendar(
+            company.slug, yahoo_calendar.SOURCE, events, today
+        ),
+    )
     return {
         Job.FX: FxJob(fetch=partial(fx.fetch_rates, client, window), write=store.upsert_fx),
         Job.PRICES: prices,
         Job.FINANCIALS: financials,
         Job.FILINGS: filings,
         Job.INSIDERS: insiders,
+        Job.CALENDAR: calendar,
     }
 
 

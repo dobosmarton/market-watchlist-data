@@ -6,8 +6,9 @@ MODEL (
 -- What deserves attention, one row per signal, for the agent to start from.
 -- standing = true: a condition that holds as of the latest data, dated by that data;
 -- standing = false: an event on that date. The thresholds are in `limits`.
--- Sources: prices, financials, SEC filings and Form 4s, BaFin directors' dealings, and the
--- announcements of Oslo Børs (NewsWeb) and Nasdaq Nordic.
+-- Sources: prices, financials, SEC filings and Form 4s, BaFin directors' dealings, the
+-- announcements of Oslo Børs (NewsWeb) and Nasdaq Nordic, and the results calendar.
+-- Calendar rows can lie ahead of today; the `signals` tool only shows the next few weeks.
 WITH limits AS (
     SELECT
         10 AS cross_bars_limit,         -- crosses within the last 10 trading days
@@ -193,6 +194,10 @@ found AS (
         NULL, FALSE, source, url
     FROM filed
     WHERE kind IS NOT NULL
+
+    UNION ALL
+    SELECT slug, date, 'calendar', kind, title, NULL, FALSE, source, url
+    FROM marts.calendar
 )
 SELECT
     s.slug,

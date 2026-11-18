@@ -71,6 +71,16 @@
     security: VARCHAR
     url: VARCHAR
     fetched_at: TIMESTAMP
+- name: main.raw_calendar
+  columns:
+    slug: VARCHAR
+    source: VARCHAR
+    kind: VARCHAR
+    date: DATE
+    title: VARCHAR
+    confirmed: BOOLEAN
+    url: VARCHAR
+    fetched_at: TIMESTAMP
 - name: main.companies
   columns:
     slug: VARCHAR

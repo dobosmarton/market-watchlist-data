@@ -18,6 +18,7 @@ from wl.mcp_server import (
     MAX_QUERY_ROWS,
     TABLES,
     VIEWS,
+    SignalFilter,
     build_server,
     chart_of,
     describe_tables,
@@ -121,16 +122,16 @@ def test_prices_cover_the_last_days(loaded: Store) -> None:
 def test_signals_filter_by_company_category_and_age(loaded: Store) -> None:
     loaded.replace_facts("acme", [*acme_facts(), *acme_prior_year()])
     today = date(2026, 11, 3)
-    rows = signals_of(loaded, None, 30, None, today)
+    rows = signals_of(loaded, SignalFilter(), today)
     assert {(r["name"], r["kind"], r["standing"]) for r in rows} == {
         ("ACME", "revenue_growing", True),
         ("ACME", "margin_down", True),
     }
     assert rows[0]["date"] == "2024-12-31"  # standing conditions come whatever their age
-    assert signals_of(loaded, None, 30, "price", today) == []
-    assert signals_of(loaded, ["euro-co"], 30, None, today) == []
+    assert signals_of(loaded, SignalFilter(category="price"), today) == []
+    assert signals_of(loaded, SignalFilter(slugs=["euro-co"]), today) == []
     with pytest.raises(ToolError, match="unknown slug 'xyz'"):
-        signals_of(loaded, ["xyz"], 30, None, today)
+        signals_of(loaded, SignalFilter(slugs=["xyz"]), today)
 
 
 def test_gaps_name_companies_without_financials(loaded: Store) -> None:

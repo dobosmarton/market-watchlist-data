@@ -24,6 +24,9 @@
   insider trades are generic records with a `source` column (sec, bafin, newsweb, nasdaq);
   `signal_sources.py` picks a company's source from its CIK, ISIN and listing, and the
   `filed` CTE in `signals.sql` classifies filings and exchange categories.
+- Calendar rows (`raw_calendar`) can be dated in the future, so the marts never compare with
+  the current date; `signals_of` takes `today` and shows events up to `ahead` days on. A
+  source's refresh replaces only its rows from today on (`replace_upcoming_calendar`).
 - `make_client` sends `sec_user_agent` (a name and email) to SEC hosts only; every other host
   gets `TOOL_USER_AGENT`, the tool's name without a contact address.
 - `watchlist.yaml` is written only by `wl.watchlist_file`, which edits entry blocks as text and
