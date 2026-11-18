@@ -17,11 +17,22 @@ from wl.http import make_client
 from wl.log import get_logger
 from wl.marts import build_marts
 from wl.models import DateRange, Fact, Filing, InsiderTrade, PriceBar
-from wl.sources import fx
+from wl.signal_sources import (
+    UNCOVERED,
+    WITH_FILINGS,
+    Skipped,
+    Uncovered,
+    filings_source,
+    insiders_source,
+)
+from wl.sources import bafin, edgar, fx, nasdaq_nordic, newsweb
+from wl.sources.bafin import BafinProvider
 from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.sources.edgar import EdgarFilingsProvider, EdgarInsidersProvider
 from wl.sources.esef import EsefProvider
 from wl.sources.manual import ManualProvider, WithManualYears
+from wl.sources.nasdaq_nordic import NasdaqNordicProvider
+from wl.sources.newsweb import NewswebProvider
 from wl.sources.prices import EuronextProvider, TwelveDataProvider, YahooProvider
 from wl.sources.sec import SecProvider
 from wl.store import Store
@@ -191,17 +202,27 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
     since = DateRange.last_days(settings.filings_history_days).start
     filings = CompanyJob[Filing](
         Job.FILINGS,
-        source_of=lambda _company: "sec",
-        providers={"sec": EdgarFilingsProvider(client, since)},
+        source_of=filings_source,
+        providers={
+            edgar.SOURCE: EdgarFilingsProvider(client, since),
+            newsweb.SOURCE: NewswebProvider(client, since),
+            nasdaq_nordic.SOURCE: NasdaqNordicProvider(client, since),
+            UNCOVERED: Uncovered[Filing]("filings"),
+        },
         write=lambda _company, rows: store.upsert_filings(rows),
     )
     insiders = CompanyJob[InsiderTrade](
         Job.INSIDERS,
-        source_of=lambda _company: "sec",
+        source_of=insiders_source,
         providers={
-            "sec": EdgarInsidersProvider(
-                client, since, known=lambda slug: store.insider_filing_ids(slug, "sec")
-            )
+            edgar.SOURCE: EdgarInsidersProvider(
+                client, since, known=lambda slug: store.insider_filing_ids(slug, edgar.SOURCE)
+            ),
+            bafin.SOURCE: BafinProvider(client, since),
+            UNCOVERED: Uncovered[InsiderTrade]("insider-trade"),
+            WITH_FILINGS: Skipped[InsiderTrade](
+                "insider notices come with the filings job, without amounts"
+            ),
         },
         write=lambda _company, trades: store.upsert_insider_trades(trades),
     )

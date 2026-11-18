@@ -52,13 +52,13 @@ class Fact(_Record):
 
 
 class Filing(_Record):
-    """A regulatory filing about a company: an SEC form, later also exchange announcements."""
+    """A regulatory filing or exchange announcement about a company."""
 
     slug: str
     source: str
-    id: str  # unique within the source: the SEC accession number
+    id: str  # unique within the source: SEC accession number, exchange message id
     date: date  # filed or published
-    form: str  # SEC form type (8-K, 10-Q, SCHEDULE 13G, ...)
+    form: str  # SEC form type (8-K, 10-Q, ...) or the exchange's category ("Inside information")
     items: str | None = None  # 8-K item numbers, e.g. "2.02,9.01"
     period: date | None = None  # the period a report covers
     title: str
@@ -75,14 +75,14 @@ class InsiderTrade(_Record):
     filed: date
     trade_date: date
     person: str
-    role: str  # officer title, Director, 10% owner
-    code: str  # SEC transaction code: P buy, S sale, A award, M exercise, F tax, G gift ...
+    role: str  # officer title, Director, 10% owner; BaFin: Management board ...
+    code: str  # SEC transaction code (P buy, S sale, A award, M exercise, F tax, G gift, J other)
     acquired: bool
     shares: float
     price: float | None
     ccy: str
     owned_after: float | None
-    planned: bool  # under a Rule 10b5-1 trading plan
+    planned: bool  # under a Rule 10b5-1 trading plan (US only)
     derivative: bool  # options, units and the like rather than the shares themselves
     amendment: bool  # from an amended filing (4/A), which restates the original's trades
     security: str

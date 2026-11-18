@@ -15,6 +15,7 @@ dependencies = [
     "sqlmesh>=0.236.3,<0.237",
     "structlog>=25.1",
     "tenacity>=9.0",
+    "truststore>=0.10",
     "typer>=0.15",
 ]
 

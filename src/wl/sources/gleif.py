@@ -33,6 +33,12 @@ def lei_for_isin(client: httpx.Client, isin: str) -> str | None:
     return page.data[0].id if page.data else None
 
 
+def legal_name(client: httpx.Client, lei: str) -> str:
+    """Return the entity's registered legal name, as GLEIF spells it (often in capitals)."""
+    raw = get_bytes(client, f"{URL}/{lei}")
+    return _RecordPage.model_validate_json(raw).data.attributes.entity.legal_name.name
+
+
 class LeiMatch(BaseModel):
     """A legal entity that matches a lookup. ``isins`` includes bonds, not only the shares."""
 

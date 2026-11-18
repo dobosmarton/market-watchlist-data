@@ -21,8 +21,11 @@
 - Signals: `marts.signals` has one row per event or standing condition, built from views such
   as `price_signals` and `fundamental_signals`; the `signals` tool reads it. A new signal
   source adds a `UNION ALL` branch there; thresholds live in its `limits` CTE. Filings and
-  insider trades (`sources/edgar.py`) are generic records with a `source` column, so other
-  countries' insider and announcement sources can write the same raw tables.
+  insider trades are generic records with a `source` column (sec, bafin, newsweb, nasdaq);
+  `signal_sources.py` picks a company's source from its CIK, ISIN and listing, and the
+  `filed` CTE in `signals.sql` classifies filings and exchange categories.
+- `make_client` sends `sec_user_agent` (a name and email) to SEC hosts only; every other host
+  gets `TOOL_USER_AGENT`, the tool's name without a contact address.
 - `watchlist.yaml` is written only by `wl.watchlist_file`, which edits entry blocks as text and
   checks the result against the intended list; tests point `watchlist_path` at a tmp file.
 - A company's data source is chosen in `watchlist.yaml`, never by branching on slugs in code.

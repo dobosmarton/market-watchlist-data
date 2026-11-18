@@ -65,12 +65,13 @@ TABLES = {
     "growth, operating margin change (points), FCF margin, 3-year revenue CAGR",
     "signals": "one row per notable event or standing condition: category, kind, title, value "
     "(the `signals` tool reads it)",
-    "raw_filings": "SEC filings of the last year per company (no Form 4s): form, 8-K items, "
-    "title, url",
-    "insider_trades": "one row per insider transaction (SEC Form 4 lines): person, role, "
-    "trade_type (buy, sale, award, exercise ...), shares, price, value and value_eur, "
-    "planned (10b5-1 plan), derivative (options and units, not shares); an amended filing "
-    "replaces the original's lines",
+    "raw_filings": "filings and announcements of the last year per company; source sec (form, "
+    "8-K items; no Form 4s), newsweb (Oslo) or nasdaq (Nasdaq Nordic), where form is the "
+    "exchange's category; title, url",
+    "insider_trades": "one row per insider transaction: SEC Form 4 lines and BaFin "
+    "directors' dealings (source); person, role, trade_type (buy, sale, award, exercise ...), "
+    "shares, price, value and value_eur, planned (10b5-1 plan, US only), derivative (options "
+    "and units, not shares); an amended Form 4 replaces the original's lines",
 }
 SignalCategory = Literal["price", "fundamental", "insider", "filing"]
 
@@ -88,7 +89,8 @@ _SPEC_ROOTS = ("mark", "layer", "concat", "hconcat", "vconcat", "facet", "repeat
 
 _INSTRUCTIONS = """\
 A personal stock watchlist: prices, ECB FX rates, figures from annual reports (SEC, ESEF or
-hand-entered), and SEC filings and insider trades for a list of companies, identified by slug.
+hand-entered), filings, exchange announcements and insider trades for a list of companies,
+identified by slug.
 Start with `companies` or `valuation`; for what changed or deserves attention, `signals`.
 `financials` gives one company's history in millions of its reporting currency. For anything
 else, call `describe` and then `query` with DuckDB SQL.
@@ -449,9 +451,11 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         price (200-day average crosses, golden/death crosses, new 52-week highs or lows,
         drawdowns of 20%+, monthly moves of 15%+, volume spikes), fundamental (revenue
         growth or decline, operating margin change in the latest fiscal year), insider
-        (open-market buys, and sales per person and month from EUR 250k; value in EUR) and
-        filing (SEC 8-Ks with their items, new 10-K/10-Q/20-F/40-F reports, 13D/13G
-        5%-holder schedules; url links the filing).
+        (US Form 4 and German BaFin trades: open-market buys, and sales per person and month
+        from EUR 250k, value in EUR; Oslo and Nasdaq Nordic insider notices, without amounts)
+        and filing (SEC 8-Ks with their items, new reports, 13D/13G 5%-holder schedules; Oslo
+        and Nasdaq Nordic inside information, financial reports and major-shareholding
+        notices). url links the filing or announcement.
         Each row has a kind, a one-line title and the value behind it. standing true means a
         condition that holds as of the latest data and is always returned; false means an
         event on its date, returned when within the last `days` days. Check the data's date

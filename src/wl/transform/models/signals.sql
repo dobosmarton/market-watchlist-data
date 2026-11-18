@@ -6,7 +6,8 @@ MODEL (
 -- What deserves attention, one row per signal, for the agent to start from.
 -- standing = true: a condition that holds as of the latest data, dated by that data;
 -- standing = false: an event on that date. The thresholds are in `limits`.
--- Sources: prices, financials, and SEC filings with the insider trades from Form 4s.
+-- Sources: prices, financials, SEC filings and Form 4s, BaFin directors' dealings, and the
+-- announcements of Oslo Børs (NewsWeb) and Nasdaq Nordic.
 WITH limits AS (
     SELECT
         10 AS cross_bars_limit,         -- crosses within the last 10 trading days
@@ -56,6 +57,35 @@ insiders AS (
         )
     FROM sales CROSS JOIN limits
     WHERE value_eur >= insider_sale_limit
+),
+-- Filings and announcements by what they say. Exchange categories are used loosely (results
+-- filed as "additional regulated information", contracts as press releases), so general news
+-- is an `announcement` unless its title is only an invitation, presentation or calendar.
+-- Buy-back reports, ex-dates, share counts and a foreign issuer's 6-K stay in raw_filings.
+filed AS (
+    SELECT
+        *,
+        CASE
+            WHEN source = 'sec' AND form LIKE '6-K%' THEN NULL
+            WHEN source = 'sec' AND form LIKE '8-K%' THEN 'current_report'
+            WHEN source = 'sec' AND (form LIKE '%13D%' OR form LIKE '%13G%') THEN 'major_holder'
+            WHEN source = 'sec' THEN 'new_report'
+            WHEN lower(form) LIKE '%managers%transaction%' THEN 'insider_notice'
+            WHEN lower(form) LIKE '%inside information%' THEN 'inside_information'
+            WHEN lower(form) LIKE '%major sharehold%' THEN 'major_holder'
+            WHEN regexp_matches(lower(form), '(financial|interim|annual|audit) report')
+                THEN 'new_report'
+            WHEN regexp_matches(
+                    lower(form),
+                    'additional regulated information|press release|investor news'
+                    || '|company announcement|board/management'
+                )
+                AND NOT regexp_matches(
+                    lower(title), 'invitation|presentation|webcast|conference call|calendar'
+                )
+                THEN 'announcement'
+        END AS kind
+    FROM main.raw_filings
 ),
 found AS (
     SELECT
@@ -156,15 +186,13 @@ found AS (
 
     UNION ALL
     SELECT
-        slug, date, 'filing',
-        CASE
-            WHEN form LIKE '8-K%' THEN 'current_report'
-            WHEN form LIKE '%13D%' OR form LIKE '%13G%' THEN 'major_holder'
-            ELSE 'new_report'
-        END,
-        title, NULL, FALSE, source, url
-    FROM main.raw_filings
-    WHERE form NOT LIKE '6-K%'  -- a foreign issuer's 6-K can be any press release
+        slug, date,
+        CASE WHEN kind = 'insider_notice' THEN 'insider' ELSE 'filing' END,
+        kind,
+        CASE WHEN kind = 'insider_notice' THEN 'Insider notice: ' || title ELSE title END,
+        NULL, FALSE, source, url
+    FROM filed
+    WHERE kind IS NOT NULL
 )
 SELECT
     s.slug,

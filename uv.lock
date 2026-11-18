@@ -2318,6 +2318,7 @@ dependencies = [
     { name = "sqlmesh" },
     { name = "structlog" },
     { name = "tenacity" },
+    { name = "truststore" },
     { name = "typer" },
 ]
 
@@ -2351,6 +2352,7 @@ requires-dist = [
     { name = "sqlmesh", specifier = ">=0.236.3,<0.237" },
     { name = "structlog", specifier = ">=25.1" },
     { name = "tenacity", specifier = ">=9.0" },
+    { name = "truststore", specifier = ">=0.10" },
     { name = "typer", specifier = ">=0.15" },
     { name = "yfinance", marker = "extra == 'yahoo'", specifier = ">=0.2.50" },
 ]

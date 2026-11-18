@@ -15,7 +15,8 @@ watchlist.yaml                 companies, identifiers, and the data source for e
       │
       ▼
 src/wl/sources/                Frankfurter (ECB FX), Twelve Data, Yahoo, Euronext, SEC EDGAR,
-                               filings.xbrl.org, hand-entered financials/<slug>.yaml
+                               filings.xbrl.org, hand-entered financials/<slug>.yaml,
+                               BaFin, Oslo NewsWeb, Nasdaq Nordic news
       │  typed records: FxRate, PriceBar, Fact, Filing, InsiderTrade
       ▼
 raw_fx, raw_prices,            DuckDB file, or DuckLake (SQLite catalog + Parquet)
@@ -32,8 +33,8 @@ exports/valuation.json         read by the dashboard;  wl mcp: the same marts fo
 exports/financials.json
 ```
 
-1. **Refresh** (`wl refresh`) fetches FX, prices, financials, SEC filings and insider trades
-   company by company. If one company fails, it is reported and the others still load.
+1. **Refresh** (`wl refresh`) fetches FX, prices, financials, filings and announcements, and
+   insider trades company by company. If one company fails, it is reported and the others still load.
    Financials are replaced in full for each company, since the sources return full history;
    everything else is upserted, and only Form 4s not stored yet are fetched.
 2. **Marts** (`wl build`, also run by `refresh` and `export`). SQLMesh builds the views in the
@@ -126,10 +127,13 @@ thing worth a look, computed from the stored data whenever the marts build.
   volume twice its usual level (conditions as of the latest close);
 - fundamental: revenue down 5% or up 15%, or the operating margin moving by 2 points or more,
   in the latest fiscal year;
-- insider (SEC filers): every open-market buy, and one person's open-market sales in a month
-  once they reach €250k, saying whether a 10b5-1 plan made them;
-- filing (SEC filers): each 8-K with its items named (results, officer change, deal ...), a
-  new 10-K, 10-Q, 20-F or 40-F, and 13D/13G filings by holders of 5% or more, with a link.
+- insider: every open-market buy, and one person's open-market sales in a month once they
+  reach €250k (US Form 4s, saying whether a 10b5-1 plan made them, and German directors'
+  dealings from BaFin); Oslo and Nasdaq Nordic insider notices, without amounts;
+- filing: each 8-K with its items named (results, officer change, deal ...), a new 10-K, 10-Q,
+  20-F or 40-F, and 13D/13G filings by holders of 5% or more; for Oslo and Nasdaq Nordic
+  listings, inside information, financial reports, major-shareholding notices and other
+  announcements (not invitations, buy-back reports or share counts). Each links its source.
 
 The thresholds sit at the top of `transform/models/signals.sql`, and the detail behind them is
 in the `price_signals`, `fundamental_signals` and `insider_trades` views and `raw_filings`.
@@ -228,6 +232,9 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | SEC financials | SEC EDGAR company facts (10-K, 20-F, 40-F) | SEC filers, including foreign issuers filing 20-F or 40-F | none, User-Agent required |
 | SEC filings | EDGAR submissions: 8-K, 6-K, 10-K/Q, 20-F, 40-F, 13D/13G | companies with a CIK | none, User-Agent required |
 | Insider trades | EDGAR Form 4 XML, one request per new filing | US domestic filers (foreign issuers file no Form 4) | none, User-Agent required |
+| Directors' dealings | BaFin database, CSV export by ISIN | German issuers (ISIN starting DE) | none |
+| Oslo announcements | Oslo Børs NewsWeb API, by ticker | Oslo listings (XOSL) | none; unofficial |
+| Nordic announcements | Nasdaq Nordic news API, by issuer name from GLEIF | Copenhagen, Stockholm, Helsinki, Iceland listings | none; unofficial |
 | ESEF financials | ESEF filings via filings.xbrl.org | EU/EEA issuers that file in ESEF | none |
 | US prices | Twelve Data `time_series` | US listings | free API key (8 req/min, 800/day) |
 | European prices | Yahoo via yfinance (`yahoo` extra) | any exchange Yahoo covers | none; unofficial, personal use |
@@ -286,9 +293,11 @@ A few rules hold the design together:
 - Tests never touch the network: HTTP is mocked with respx and payloads live in `tests/fixtures/`.
 
 Adding a source means writing a class in `src/wl/sources/` with a `fetch(company)` method that
-returns `PriceBar` or `Fact` records, and registering it under its `watchlist.yaml` name in
-`build_jobs` (`pipeline.py`). If the company lacks the identifier the source needs, `fetch`
-raises `MissingIdentifierError` and the company is skipped.
+returns records from `wl.models`, and registering it in `build_jobs` (`pipeline.py`): under
+its `watchlist.yaml` name for prices and financials, or in `signal_sources.py`, which picks
+the filings and insider source from the company's CIK, ISIN and listing. If the company lacks
+the identifier the source needs, `fetch` raises `MissingIdentifierError` and the company is
+skipped.
 
 When a company reports a tag the mart misses, `uv run wl unmapped <slug>` lists the candidates;
 add the tag to `concepts.py`.
@@ -340,6 +349,15 @@ and the price providers. What remains worth knowing:
   amended Form 4 (4/A) replaces the original's lines for the same person and day. Most US
   insider sales run under 10b5-1 plans set up months ahead, so they say less than a buy.
   Values in EUR use the latest ECB rate, not the one on the trade date.
+- **European insiders and announcements**: BaFin reports a money volume, not a share count, so
+  shares are volume ÷ price and zero-priced rows (share awards) are left out. Oslo and Nasdaq
+  Nordic insider notices carry no amounts in the list, only a link. Issuers file the same kind
+  of news under different exchange categories, so filings are classified loosely. Not covered
+  yet, as no free bulk export was found: Dutch (AFM) insiders and announcements, German
+  announcements, and short interest. The HTTP client trusts the OS certificate store, which
+  BaFin's certificate chain needs.
+- **User-Agent**: the SEC asks for a name and email (`WL_SEC_USER_AGENT`); only SEC hosts get
+  it. Every other source sees just "watchlist-data (personal research)".
 - **DuckLake** storage does not work yet: DuckLake has no primary keys, which the raw tables
   and their upserts rely on. Keep the default `WL_STORAGE=duckdb` for now.
 - **DuckDB 1.x**: SQLMesh supports DuckDB 1.x only, so it is pinned below 2. A database file

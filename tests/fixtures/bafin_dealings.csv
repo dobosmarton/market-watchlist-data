@@ -1,0 +1,6 @@
+﻿Emittent;Bafin-ID;ISIN;Meldepflichtiger;Position / Status;Art des Instruments;Art des Geschäfts;Durchschnittspreis;Aggregiertes Volumen;Mitteilungsdatum;Datum des Geschäfts;Ort des Geschäfts;Datum der Aktivierung
+ACME AG;40000001;DE000ACME001;Roe, Richard;Aufsichtsrat;Aktie;Verkauf;100,00 EUR;300.000,00 EUR;06.11.2026;05.11.2026;XETRA;06.11.2026 18:01:00
+ACME AG;40000001;DE000ACME001;Doe, Jane;Vorstand;Aktie;Kauf;88,10 EUR;52.860,00 EUR;30.10.2026;30.10.2026;Tradegate;30.10.2026 17:28:01
+ACME AG;40000001;DE000ACME001;Doe, Jane;Vorstand;Aktie;Sonstiges;0,00 EUR;0,00 EUR;21.10.2026;20.10.2026;;21.10.2026 09:00:00
+ACME AG;40000001;DE000ACME001;Poe, Sam;in enger Beziehung;Aktie;Kauf;55,00 USD;11.000,00 USD;12.08.2026;11.08.2026;Außerhalb eines Handelsplatzes;12.08.2026 10:00:00
+ACME AG;40000001;DE000ACME001;Doe, Jane;Vorstand;Aktie;Kauf;70,00 EUR;7.000,00 EUR;02.03.2024;01.03.2024;XETRA;02.03.2024 10:00:00
