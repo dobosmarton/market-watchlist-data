@@ -7,8 +7,9 @@ MODEL (
 -- standing = true: a condition that holds as of the latest data, dated by that data;
 -- standing = false: an event on that date. The thresholds are in `limits`.
 -- Sources: prices, financials, SEC filings and Form 4s, BaFin directors' dealings, the
--- announcements of Oslo Børs (NewsWeb) and Nasdaq Nordic, and the results calendar.
--- Calendar rows can lie ahead of today; the `signals` tool only shows the next few weeks.
+-- announcements of Oslo Børs (NewsWeb) and Nasdaq Nordic, the results calendar, and our own
+-- research notes (research/<slug>.yaml).
+-- Calendar rows and checks can lie ahead of today; the `signals` tool shows the next weeks.
 WITH limits AS (
     SELECT
         10 AS cross_bars_limit,         -- crosses within the last 10 trading days
@@ -87,6 +88,24 @@ filed AS (
                 THEN 'announcement'
         END AS kind
     FROM main.raw_filings
+),
+-- the latest results day up to the latest close: "today" as far as the data goes
+reported AS (
+    SELECT cal.slug, max(cal.date) AS date
+    FROM marts.calendar AS cal
+    WHERE cal.kind = 'results'
+        AND cal.date <= (SELECT max(px.date) FROM main.raw_prices AS px)
+    GROUP BY cal.slug
+),
+-- a company that reported after our last review: the notes need another round
+review_due AS (
+    SELECT
+        r.slug, rep.date, r.last_review, r.open_checks,
+        (SELECT any_value(cal.url) FROM marts.calendar AS cal
+         WHERE cal.slug = r.slug AND cal.kind = 'results' AND cal.date = rep.date) AS url
+    FROM marts.research AS r
+    JOIN reported AS rep USING (slug)
+    WHERE r.last_review IS NULL OR r.last_review < rep.date
 ),
 found AS (
     SELECT
@@ -198,6 +217,30 @@ found AS (
     UNION ALL
     SELECT slug, date, 'calendar', kind, title, NULL, FALSE, source, url
     FROM marts.calendar
+
+    UNION ALL
+    SELECT
+        slug, date, 'research', 'view_' || change, note, NULL, FALSE, 'research', source_url
+    FROM main.raw_reviews
+    WHERE change IN ('strengthened', 'weakened', 'mixed')
+
+    UNION ALL
+    SELECT slug, due, 'research', 'check_due', 'Check due: ' || question, NULL, FALSE,
+        'research', NULL
+    FROM main.raw_checks
+    WHERE status = 'open' AND due IS NOT NULL
+
+    UNION ALL
+    SELECT
+        slug, date, 'research', 'review_due',
+        printf(
+            'Reported on %s, after the last review (%s); %d open checks to judge',
+            strftime(date, '%d %b %Y'),
+            coalesce(strftime(last_review, '%d %b %Y'), 'none'),
+            open_checks
+        ),
+        open_checks, TRUE, 'research', url
+    FROM review_due
 )
 SELECT
     s.slug,

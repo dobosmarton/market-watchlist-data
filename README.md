@@ -16,13 +16,17 @@ watchlist.yaml                 companies, identifiers, and the data source for e
       ▼
 src/wl/sources/                Frankfurter (ECB FX), Twelve Data, Yahoo, Euronext, SEC EDGAR,
                                filings.xbrl.org, hand-entered financials/<slug>.yaml,
-                               BaFin, Oslo NewsWeb, Nasdaq Nordic news, Yahoo's calendar
-      │  typed records: FxRate, PriceBar, Fact, Filing, InsiderTrade, CalendarEvent
+                               BaFin, Oslo NewsWeb, Nasdaq Nordic news, Yahoo's calendar,
+                               your research notes in research/<slug>.yaml
+      │  typed records: FxRate, PriceBar, Fact, Filing, InsiderTrade, CalendarEvent,
+      │  ResearchNote
       ▼
 raw_fx, raw_prices,            DuckDB file, or DuckLake (SQLite catalog + Parquet)
 raw_facts, raw_filings,
 raw_insider_trades,
-raw_calendar, companies
+raw_calendar, raw_theses,
+raw_reviews, raw_checks,
+companies
       │  concept_map: US-GAAP, IFRS and manual tags → one concept set
       ▼
 marts.fin_annual,              SQLMesh view models in src/wl/transform/, built after
@@ -80,6 +84,23 @@ Keep its `sec` or `esef` source and type the missing years into `financials/<slu
 the Form 10, prospectus or interim report. Refresh adds them to the filed figures, the 10-Qs
 then build TTM on top, and the first annual report takes over for the years it covers.
 
+### Research notes
+
+Your own view of each company lives in `research/<slug>.yaml`, gitignored like
+`financials/`: the thesis, one review per research round with what it did to the thesis
+(`first review`, `strengthened`, `weakened`, `mixed` or `unchanged`), the checks the thesis
+waits for, and dated events to watch. Start from the example, which explains each field:
+
+```sh
+mkdir -p research && cp research.example/acme.yaml research/<slug>.yaml
+```
+
+`wl refresh research` loads the files (no network). The current view is never typed in: it is
+the latest review that strengthened, weakened or mixed the thesis, carried through rounds that
+left it unchanged, and `open` until a review moves it. A results date in the file replaces
+Yahoo's estimate of it. Claude reads the notes through `research` and `thesis`, and `signals`
+flags a company that has reported since its last review.
+
 ## Outputs
 
 **`exports/valuation.json`**, one row per company: latest price and date, 52-week low, high and
@@ -101,7 +122,9 @@ like "which companies have net cash and trade below 10× EV/EBITDA?".
 |---|---|
 | `companies` | the watchlist entries from `watchlist.yaml`, optionally one group |
 | `valuation` | price, 52-week range, market cap and ratios, as in `valuation.json` |
-| `signals` | what deserves attention: price, fundamental, insider and filing events and conditions per company, and results dates ahead |
+| `signals` | what deserves attention: price, fundamental, insider and filing events and conditions per company, results dates ahead, and research notes due a review |
+| `research` | your view of each company from `research/<slug>.yaml`: since when, the last review, open checks, last and next results days |
+| `thesis` | one company's thesis in full: the checks, the reviews newest first and the dates ahead |
 | `financials` | one company's annual figures in millions of its reporting currency, plus the TTM figures `valuation` uses |
 | `prices` | daily closes and volumes for the last N days (a year by default) |
 | `gaps` | figures missing from each company's latest fiscal year, or a year out of date |
@@ -140,11 +163,14 @@ thing worth a look, computed from the stored data whenever the marts build.
 - calendar: results days and ex-dividend and dividend dates from Yahoo Finance. `signals`
   shows them up to `ahead` days on (30 by default), so "who reports in the next two weeks?"
   is one call. Yahoo's dates are estimates, and once a company has reported Yahoo keeps that
-  day until it knows the next one, so a past results row is the day it reported.
+  day until it knows the next one, so a past results row is the day it reported;
+- research: from your notes, a review that strengthened, weakened or mixed a thesis, an open
+  check falling due, and `review_due`, a standing row for a company that reported after its
+  last review.
 
 The thresholds sit at the top of `transform/models/signals.sql`, and the detail behind them is
-in the `price_signals`, `fundamental_signals`, `insider_trades` and `calendar` views and
-`raw_filings`.
+in the `price_signals`, `fundamental_signals`, `insider_trades`, `calendar` and `research`
+views and `raw_filings`, `raw_reviews` and `raw_checks`.
 
 **Charts.** In Claude Desktop, `prices`, `financials` and `valuation` render as charts in the
 conversation, through [MCP Apps](https://modelcontextprotocol.io/specification/draft/extensions/apps):
@@ -208,7 +234,7 @@ on a Mac and on a VPS.
 
 | Command | What it does |
 |---|---|
-| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders\|calendar]` | fetch data, then rebuild the marts |
+| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders\|calendar\|research]` | fetch data (`research` reloads your notes), then rebuild the marts |
 | `wl export` | write the dashboard JSON files |
 | `wl mcp` | serve the data to Claude over MCP (stdio) |
 | `wl gaps` | concepts missing from each company's latest fiscal year, and years out of date |
@@ -228,6 +254,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | `WL_DATA_DIR`, `WL_EXPORT_DIR` | `data`, `exports` | |
 | `WL_WATCHLIST_PATH` | `watchlist.yaml` | |
 | `WL_MANUAL_DIR` | `financials` | hand-entered figures (`financials: manual`, or years a filer's filings lack) |
+| `WL_RESEARCH_DIR` | `research` | your research notes, one `<slug>.yaml` per company |
 | `WL_PRICE_HISTORY_DAYS` | `400` | days of price and FX history fetched on each refresh |
 | `WL_FILINGS_HISTORY_DAYS` | `365` | days of SEC filings and Form 4s fetched |
 | `WL_HTTP_TIMEOUT_S` | `30` | |
@@ -247,6 +274,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | US prices | Twelve Data `time_series` | US listings | free API key (8 req/min, 800/day) |
 | European prices | Yahoo via yfinance (`yahoo` extra) | any exchange Yahoo covers | none; unofficial, personal use |
 | Results and dividend dates | Yahoo's calendar via yfinance (`yahoo` extra) | any company with a Yahoo symbol; estimates | none; unofficial, personal use |
+| Research notes | `research/<slug>.yaml`, written by you | any company you keep notes on | none |
 | Euronext prices | live.euronext.com price history download | Amsterdam, Brussels, Dublin, Lisbon, Milan, Oslo, Paris (needs the ISIN) | none |
 | Manual financials | `financials/<slug>.yaml`, typed in from the annual report | any company, alone or for years its filings lack | none |
 | LEI lookup | GLEIF | all | none |
@@ -259,6 +287,8 @@ An XBRL figure always wins over a manual one for the same year.
 
 ```
 watchlist.example.yaml  example companies; copy to watchlist.yaml (gitignored) and edit
+financials.example/     a hand-entered financials file; copies go in financials/ (gitignored)
+research.example/       a research notes file; copies go in research/ (gitignored)
 src/wl/
   config.py             typed watchlist model (Pydantic)
   settings.py           WL_* environment settings

@@ -1,0 +1,59 @@
+# Research notes for one company: what has to be true, what each round found, and what the
+# thesis still waits for. Copy to research/<slug>.yaml (gitignored) and keep it up to date
+# after each research round; `wl refresh research` loads it (no network needed):
+#   mkdir -p research && cp research.example/acme.yaml research/<slug>.yaml
+#
+# thesis   what has to be true for this to be a good investment, in a sentence or two
+# reviews  one per research round, oldest first, at most one a day. change is one of:
+#            first review | strengthened | weakened | mixed | unchanged
+#          The current view is the latest strengthened, weakened or mixed; unchanged rounds
+#          carry it forward, and it is "open" until a review moves it.
+# checks   what the thesis waits for. id: lower-case letters, digits and dashes, unique.
+#          status: open (the default) | passed | partly | failed | dropped; once it is no
+#          longer open, give the result and the date it was judged.
+# events   dated things to watch. kind: results (the default) | ex_dividend | dividend |
+#          guidance | event. confirmed: true when the company announced the date. A date
+#          here replaces Yahoo's estimate of the same kind within 45 days.
+#
+# Example: ACME Corp, a made-up industrial company.
+thesis: >-
+  Orders recover in 2027 while the margin holds near 15%, and cash conversion stays above
+  90% so the buyback can continue.
+
+reviews:
+  - date: 2026-10-10
+    change: first review
+    period: Q2 2026
+    note: Orders down 8%, margin 14.8%; cash conversion not yet shown.
+    source_url: https://example.com/acme/q2-2026
+  - date: 2026-11-07
+    change: weakened
+    period: Q3 2026
+    note: Orders fell again (-6%) and the order guide was cut; margin and cash held.
+    source_url: https://example.com/acme/q3-2026
+  - date: 2026-11-17
+    change: unchanged
+    note: No new period; no company news.
+
+checks:
+  - id: q4-orders
+    question: Q4 order intake returns to growth year on year
+    due: 2027-02-12
+  - id: cash-conversion
+    question: Cash conversion above 90% for 2026
+    due: 2027-02-12
+  - id: q3-margin
+    question: Q3 operating margin at or above 14.5%
+    due: 2026-11-07
+    status: passed
+    result: 15.1%, up 0.4 points
+    judged: 2026-11-07
+
+events:
+  - date: 2027-02-12
+    title: FY2026 results and 2027 guidance
+    confirmed: true
+    source_url: https://example.com/acme/financial-calendar
+  - date: 2027-03-03
+    kind: event
+    title: Capital markets day

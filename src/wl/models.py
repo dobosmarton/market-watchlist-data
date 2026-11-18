@@ -105,6 +105,45 @@ class CalendarEvent(_Record):
     url: str | None
 
 
+RESEARCH = "research"  # the source of everything read from research/<slug>.yaml
+
+type ThesisChange = Literal["first review", "strengthened", "weakened", "mixed", "unchanged"]
+type CheckStatus = Literal["open", "passed", "partly", "failed", "dropped"]
+
+
+class Review(_Record):
+    """One research round's verdict on a company's thesis."""
+
+    slug: str
+    date: date
+    change: ThesisChange
+    period: str | None  # the reporting period reviewed, if any ("Q3 2026")
+    note: str
+    source_url: str | None
+
+
+class Check(_Record):
+    """Something the thesis waits for, and how it turned out once judged."""
+
+    slug: str
+    id: str  # unique per company
+    question: str
+    due: date | None
+    status: CheckStatus
+    result: str | None  # what the evidence showed, once no longer open
+    judged: date | None
+
+
+class ResearchNote(_Record):
+    """A company's research file: its thesis, the reviews, the checks and dates to watch."""
+
+    slug: str
+    thesis: str
+    reviews: tuple[Review, ...]
+    checks: tuple[Check, ...]
+    events: tuple[CalendarEvent, ...]
+
+
 @dataclass(frozen=True)
 class DateRange:
     """Inclusive range of calendar days."""

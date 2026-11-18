@@ -73,11 +73,18 @@ TABLES = {
     "directors' dealings (source); person, role, trade_type (buy, sale, award, exercise ...), "
     "shares, price, value and value_eur, planned (10b5-1 plan, US only), derivative (options "
     "and units, not shares); an amended Form 4 replaces the original's lines",
-    "calendar": "one row per dated event per company: kind results, ex_dividend or dividend; "
-    "source yahoo (Yahoo Finance's estimates, confirmed false); past results rows are the days "
-    "each company reported",
+    "calendar": "one row per dated event per company: kind results, ex_dividend, dividend, "
+    "guidance or event; source research (our notes, confirmed when the company announced it) "
+    "or yahoo (Yahoo Finance's estimates, dropped when our notes give the same kind within 45 "
+    "days); past results rows are the days each company reported",
+    "research": "one row per company with a research file: thesis, view (strengthened, "
+    "weakened, mixed or open) and view_since, last review, open checks",
+    "raw_reviews": "one row per research round and company: change (first review, "
+    "strengthened, weakened, mixed, unchanged), the period reviewed, note, source_url",
+    "raw_checks": "what each thesis waits for: question, due, status (open, passed, partly, "
+    "failed, dropped), result and the date judged",
 }
-SignalCategory = Literal["price", "fundamental", "insider", "filing", "calendar"]
+SignalCategory = Literal["price", "fundamental", "insider", "filing", "calendar", "research"]
 
 # MCP Apps views: one self-contained page, built from ui/ by `just ui`, drawn in hosts that
 # render apps (Claude Desktop); other clients get the same results as text
@@ -96,6 +103,7 @@ A personal stock watchlist: prices, ECB FX rates, figures from annual reports (S
 hand-entered), filings, exchange announcements, insider trades and results dates for a list of
 companies, identified by slug.
 Start with `companies` or `valuation`; for what changed or deserves attention, `signals`.
+For the owner's own view of a company and what it waits for, `research` and `thesis`.
 `financials` gives one company's history in millions of its reporting currency. For anything
 else, call `describe` and then `query` with DuckDB SQL.
 To add a company, find its identifiers with `lookup_company`, then call `add_company`;
@@ -227,6 +235,58 @@ def signals_of(store: Store, wanted: SignalFilter, today: date) -> list[Row]:
         [today, max(wanted.days, 1), today, max(wanted.ahead, 0), category, category, slugs, slugs],
     )
     return [_cleaned(row) for row in rows]
+
+
+def research_of(store: Store, slugs: list[str] | None, today: date) -> list[Row]:
+    """Our view of each company, its open checks, and its last and next results days."""
+    for slug in slugs or ():
+        _check_slug(store, slug)
+    rows = store.query(
+        """
+        SELECT r.slug, r.name, r.view, r.view_since, r.last_review, r.last_change, r.last_note,
+               r.open_checks, r.next_check_due,
+               (SELECT max(date) FROM calendar AS c
+                WHERE c.slug = r.slug AND c.kind = 'results' AND c.date < ?) AS last_results,
+               (SELECT min(date) FROM calendar AS c
+                WHERE c.slug = r.slug AND c.kind = 'results' AND c.date >= ?) AS next_results
+        FROM research AS r
+        WHERE ?::VARCHAR[] IS NULL OR list_contains(?, r.slug)
+        ORDER BY r.view, r.slug
+        """,
+        [today, today, slugs, slugs],
+    )
+    return [_cleaned(row) for row in rows]
+
+
+def thesis_of(store: Store, slug: str, today: date) -> Row:
+    """One company's thesis, its checks (open first), reviews (newest first) and dates ahead."""
+    _check_slug(store, slug)
+    found = store.query("SELECT * FROM research WHERE slug = ?", [slug])
+    if not found:
+        msg = f"no research notes for {slug}: add research/<slug>.yaml and run refresh research"
+        raise ToolError(msg)
+    (summary,) = found
+    checks = store.query(
+        "SELECT id, question, due, status, result, judged FROM raw_checks WHERE slug = ? "
+        "ORDER BY status <> 'open', due NULLS LAST, id",
+        [slug],
+    )
+    reviews = store.query(
+        "SELECT date, change, period, note, source_url FROM raw_reviews WHERE slug = ? "
+        "ORDER BY date DESC",
+        [slug],
+    )
+    upcoming = store.query(
+        "SELECT date, kind, title, confirmed, source, url FROM calendar "
+        "WHERE slug = ? AND date >= ? ORDER BY date, kind",
+        [slug, today],
+    )
+    return {
+        **_cleaned(summary),
+        "checks": [_cleaned(row) for row in checks],
+        "reviews": [_cleaned(row) for row in reviews],
+        "upcoming": [_cleaned(row) for row in upcoming],
+    }
 
 
 def gap_list(store: Store) -> list[Row]:
@@ -466,9 +526,11 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         from EUR 250k, value in EUR; Oslo and Nasdaq Nordic insider notices, without amounts)
         and filing (SEC 8-Ks with their items, new reports, 13D/13G 5%-holder schedules; Oslo
         and Nasdaq Nordic inside information, financial reports and major-shareholding
-        notices) and calendar (results days, ex-dividend and dividend dates; Yahoo's dates are
-        estimates, and a past results row is the day the company reported). url links the
-        filing, announcement or source.
+        notices), calendar (results days, ex-dividend and dividend dates; Yahoo's dates are
+        estimates, and a past results row is the day the company reported) and research
+        (from our notes: a review that strengthened, weakened or mixed a thesis, an open
+        check falling due, and review_due, a standing row for a company that reported after
+        its last review). url links the filing, announcement or source.
         Each row has a kind, a one-line title and the value behind it. standing true means a
         condition that holds as of the latest data and is always returned; false means an
         event on its date, returned from `days` days back to `ahead` days on (for "who
@@ -479,6 +541,33 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         today = datetime.now(UTC).date()
         wanted = SignalFilter(slugs, category, days, ahead)
         return read(lambda store: signals_of(store, wanted, today))
+
+    @server.tool(annotations=_READ)
+    def research(slugs: list[str] | None = None) -> list[dict[str, object]]:
+        """Our own view of each company, from the research notes, with what it waits for.
+
+        Start here for "what do I think of X?" or "where do my theses stand?". view is the
+        latest review that strengthened, weakened or mixed the thesis (since view_since),
+        carried through rounds that left it unchanged; open means no review has moved it yet.
+        last_change and last_note are the latest round's verdict. open_checks counts what the
+        thesis still waits for, next_check_due the first due date. last_results and
+        next_results are results days from the calendar (estimates unless confirmed). These
+        are research notes and screens, not investment advice. For one company in full:
+        `thesis`.
+        """
+        today = datetime.now(UTC).date()
+        return read(lambda store: research_of(store, slugs, today))
+
+    @server.tool(annotations=_READ)
+    def thesis(slug: str) -> dict[str, object]:
+        """One company's thesis in full: the view, every check, the reviews and dates ahead.
+
+        checks come open first, by due date; a judged check has its result and the date it
+        was judged. reviews come newest first, each with its change and the source behind it.
+        upcoming lists the calendar from today on (results, dividends, other dates to watch).
+        """
+        today = datetime.now(UTC).date()
+        return read(lambda store: thesis_of(store, slug, today))
 
     @server.tool(annotations=_READ)
     def gaps() -> list[dict[str, object]]:
@@ -507,6 +596,7 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
 
         Takes a minute or two, rewrites the local data and rebuilds the marts. Only call it
         when the user asks for fresh data. Leave `what` empty to refresh everything.
+        `research` only reloads the notes in research/<slug>.yaml, without the network.
         """
         with lock:
             return refresh_data(settings, what)

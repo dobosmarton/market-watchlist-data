@@ -81,6 +81,30 @@
     confirmed: BOOLEAN
     url: VARCHAR
     fetched_at: TIMESTAMP
+- name: main.raw_theses
+  columns:
+    slug: VARCHAR
+    thesis: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.raw_reviews
+  columns:
+    slug: VARCHAR
+    date: DATE
+    change: VARCHAR
+    period: VARCHAR
+    note: VARCHAR
+    source_url: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.raw_checks
+  columns:
+    slug: VARCHAR
+    id: VARCHAR
+    question: VARCHAR
+    due: DATE
+    status: VARCHAR
+    result: VARCHAR
+    judged: DATE
+    fetched_at: TIMESTAMP
 - name: main.companies
   columns:
     slug: VARCHAR

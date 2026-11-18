@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     export_dir: Path = Path("exports")
     watchlist_path: Path = Path("watchlist.yaml")
     manual_dir: Path = Path("financials")
+    research_dir: Path = Path("research")  # our notes per company (research/<slug>.yaml)
     storage: Literal["duckdb", "ducklake"] = "duckdb"
 
     sec_user_agent: str = Field(

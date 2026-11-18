@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Self
 import duckdb
 
 from wl.concepts import concept_rows
+from wl.models import RESEARCH
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable, Sequence
@@ -21,7 +22,15 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from wl.config import Company
-    from wl.models import CalendarEvent, Fact, Filing, FxRate, InsiderTrade, PriceBar
+    from wl.models import (
+        CalendarEvent,
+        Fact,
+        Filing,
+        FxRate,
+        InsiderTrade,
+        PriceBar,
+        ResearchNote,
+    )
     from wl.settings import Settings
 
 type Row = dict[str, object]
@@ -66,6 +75,19 @@ CREATE TABLE IF NOT EXISTS raw_calendar (
     fetched_at TIMESTAMP NOT NULL,
     PRIMARY KEY (slug, source, kind, date)
 );
+CREATE TABLE IF NOT EXISTS raw_theses (
+    slug VARCHAR PRIMARY KEY, thesis VARCHAR NOT NULL, fetched_at TIMESTAMP NOT NULL
+);
+CREATE TABLE IF NOT EXISTS raw_reviews (
+    slug VARCHAR NOT NULL, date DATE NOT NULL, change VARCHAR NOT NULL, period VARCHAR,
+    note VARCHAR NOT NULL, source_url VARCHAR, fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (slug, date)
+);
+CREATE TABLE IF NOT EXISTS raw_checks (
+    slug VARCHAR NOT NULL, id VARCHAR NOT NULL, question VARCHAR NOT NULL, due DATE,
+    status VARCHAR NOT NULL, result VARCHAR, judged DATE, fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (slug, id)
+);
 CREATE TABLE IF NOT EXISTS concept_map (
     concept VARCHAR NOT NULL, taxonomy VARCHAR NOT NULL, tag VARCHAR NOT NULL,
     priority INTEGER NOT NULL, kind VARCHAR NOT NULL
@@ -76,6 +98,14 @@ CREATE TABLE IF NOT EXISTS companies (
     fiscal_year_end_month INTEGER NOT NULL
 );
 """
+
+
+# the raw tables that hold one company's rows, all cleared by `delete_company`
+_RESEARCH_TABLES = ("raw_theses", "raw_reviews", "raw_checks")
+_COMPANY_TABLES = (
+    "raw_prices", "raw_facts", "raw_filings", "raw_insider_trades", "raw_calendar",
+    *_RESEARCH_TABLES,
+)  # fmt: skip
 
 
 class Store:
@@ -151,17 +181,29 @@ class Store:
             )
             return self._write("INSERT OR REPLACE INTO raw_calendar", events)
 
+    def replace_research(self, slug: str, notes: Sequence[ResearchNote]) -> int:
+        """Replace a company's research notes, and the dates they give, with the file's."""
+        with self._transaction():
+            for table in _RESEARCH_TABLES:
+                self._con.execute(f"DELETE FROM {table} WHERE slug = ?", [slug])  # noqa: S608
+            self._con.execute(
+                "DELETE FROM raw_calendar WHERE slug = ? AND source = ?", [slug, RESEARCH]
+            )
+            written = 0
+            for note in notes:
+                fetched_at = datetime.now(UTC).replace(tzinfo=None)
+                self._con.execute(
+                    "INSERT INTO raw_theses VALUES (?, ?, ?)", [slug, note.thesis, fetched_at]
+                )
+                written += 1 + self._write("INSERT INTO raw_reviews", note.reviews)
+                written += self._write("INSERT INTO raw_checks", note.checks)
+                written += self._write("INSERT INTO raw_calendar", note.events)
+            return written
+
     def delete_company(self, slug: str) -> None:
         """Drop a company's data (it left the watchlist, or its add was undone)."""
         with self._transaction():
-            tables = (
-                "raw_prices",
-                "raw_facts",
-                "raw_filings",
-                "raw_insider_trades",
-                "raw_calendar",
-            )
-            for table in tables:
+            for table in _COMPANY_TABLES:
                 self._con.execute(f"DELETE FROM {table} WHERE slug = ?", [slug])  # noqa: S608
 
     def _write(self, insert_into: str, records: Sequence[BaseModel]) -> int:

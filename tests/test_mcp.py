@@ -171,7 +171,7 @@ async def test_server_lists_the_tools_and_answers_from_the_marts(served: Setting
         assert tools == {
             "describe", "companies", "valuation", "financials", "prices", "gaps", "query",
             "refresh", "lookup_company", "add_company", "update_company", "remove_company",
-            "chart", "signals",
+            "chart", "signals", "research", "thesis",
         }  # fmt: skip
         result = await client.call_tool("financials", {"slug": "acme"})
         assert result.structured_content is not None

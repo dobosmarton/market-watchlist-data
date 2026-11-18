@@ -17,7 +17,15 @@ from wl.config import Watchlist
 from wl.http import make_client
 from wl.log import get_logger
 from wl.marts import build_marts
-from wl.models import CalendarEvent, DateRange, Fact, Filing, InsiderTrade, PriceBar
+from wl.models import (
+    CalendarEvent,
+    DateRange,
+    Fact,
+    Filing,
+    InsiderTrade,
+    PriceBar,
+    ResearchNote,
+)
 from wl.signal_sources import (
     UNCOVERED,
     WITH_FILINGS,
@@ -26,7 +34,7 @@ from wl.signal_sources import (
     filings_source,
     insiders_source,
 )
-from wl.sources import bafin, edgar, fx, nasdaq_nordic, newsweb, yahoo_calendar
+from wl.sources import bafin, edgar, fx, nasdaq_nordic, newsweb, research, yahoo_calendar
 from wl.sources.bafin import BafinProvider
 from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.sources.edgar import EdgarFilingsProvider, EdgarInsidersProvider
@@ -35,6 +43,7 @@ from wl.sources.manual import ManualProvider, WithManualYears
 from wl.sources.nasdaq_nordic import NasdaqNordicProvider
 from wl.sources.newsweb import NewswebProvider
 from wl.sources.prices import EuronextProvider, TwelveDataProvider, YahooProvider
+from wl.sources.research import ResearchProvider
 from wl.sources.sec import SecProvider
 from wl.sources.yahoo_calendar import YahooCalendarProvider
 from wl.store import Store
@@ -57,6 +66,7 @@ class Job(StrEnum):
     FILINGS = "filings"
     INSIDERS = "insiders"
     CALENDAR = "calendar"
+    RESEARCH = "research"
 
 
 # What a watchlist change fetches for its company; the other jobs wait for a refresh.
@@ -238,6 +248,12 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
             company.slug, yahoo_calendar.SOURCE, events, today
         ),
     )
+    notes = CompanyJob[ResearchNote](
+        Job.RESEARCH,
+        source_of=lambda _company: research.SOURCE,
+        providers={research.SOURCE: ResearchProvider(settings.research_dir)},
+        write=lambda company, found: store.replace_research(company.slug, found),
+    )
     return {
         Job.FX: FxJob(fetch=partial(fx.fetch_rates, client, window), write=store.upsert_fx),
         Job.PRICES: prices,
@@ -245,6 +261,7 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
         Job.FILINGS: filings,
         Job.INSIDERS: insiders,
         Job.CALENDAR: calendar,
+        Job.RESEARCH: notes,
     }
 
 
