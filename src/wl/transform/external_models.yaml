@@ -105,6 +105,20 @@
     result: VARCHAR
     judged: DATE
     fetched_at: TIMESTAMP
+- name: main.raw_trades
+  columns:
+    id: VARCHAR
+    seq: INTEGER
+    slug: VARCHAR
+    date: DATE
+    side: VARCHAR
+    shares: DOUBLE
+    price: DOUBLE
+    ccy: VARCHAR
+    fee: DOUBLE
+    eur_rate: DOUBLE
+    note: VARCHAR
+    fetched_at: TIMESTAMP
 - name: main.companies
   columns:
     slug: VARCHAR

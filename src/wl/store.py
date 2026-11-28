@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         InsiderTrade,
         PriceBar,
         ResearchNote,
+        Trade,
     )
     from wl.settings import Settings
 
@@ -88,6 +89,11 @@ CREATE TABLE IF NOT EXISTS raw_checks (
     status VARCHAR NOT NULL, result VARCHAR, judged DATE, fetched_at TIMESTAMP NOT NULL,
     PRIMARY KEY (slug, id)
 );
+CREATE TABLE IF NOT EXISTS raw_trades (
+    id VARCHAR PRIMARY KEY, seq INTEGER NOT NULL, slug VARCHAR NOT NULL, date DATE NOT NULL,
+    side VARCHAR NOT NULL, shares DOUBLE NOT NULL, price DOUBLE NOT NULL, ccy VARCHAR NOT NULL,
+    fee DOUBLE NOT NULL, eur_rate DOUBLE, note VARCHAR, fetched_at TIMESTAMP NOT NULL
+);
 CREATE TABLE IF NOT EXISTS concept_map (
     concept VARCHAR NOT NULL, taxonomy VARCHAR NOT NULL, tag VARCHAR NOT NULL,
     priority INTEGER NOT NULL, kind VARCHAR NOT NULL
@@ -104,7 +110,7 @@ CREATE TABLE IF NOT EXISTS companies (
 _RESEARCH_TABLES = ("raw_theses", "raw_reviews", "raw_checks")
 _COMPANY_TABLES = (
     "raw_prices", "raw_facts", "raw_filings", "raw_insider_trades", "raw_calendar",
-    *_RESEARCH_TABLES,
+    "raw_trades", *_RESEARCH_TABLES,
 )  # fmt: skip
 
 
@@ -199,6 +205,12 @@ class Store:
                 written += self._write("INSERT INTO raw_checks", note.checks)
                 written += self._write("INSERT INTO raw_calendar", note.events)
             return written
+
+    def replace_trades(self, trades: Sequence[Trade]) -> int:
+        """Replace the whole ledger with the file's trades."""
+        with self._transaction():
+            self._con.execute("DELETE FROM raw_trades")
+            return self._write("INSERT INTO raw_trades", trades)
 
     def delete_company(self, slug: str) -> None:
         """Drop a company's data (it left the watchlist, or its add was undone)."""

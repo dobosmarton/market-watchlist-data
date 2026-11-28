@@ -16,6 +16,9 @@ watchlist.yaml.bak
 .watchlist.yaml.tmp
 /financials/
 /research/
+trades.yaml
+trades.yaml.bak
+.trades.yaml.tmp
 node_modules/
 # built by `just ui` from ui/
 src/wl/ui/

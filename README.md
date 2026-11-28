@@ -17,16 +17,17 @@ watchlist.yaml                 companies, identifiers, and the data source for e
 src/wl/sources/                Frankfurter (ECB FX), Twelve Data, Yahoo, Euronext, SEC EDGAR,
                                filings.xbrl.org, hand-entered financials/<slug>.yaml,
                                BaFin, Oslo NewsWeb, Nasdaq Nordic news, Yahoo's calendar,
-                               your research notes in research/<slug>.yaml
+                               your research notes in research/<slug>.yaml,
+                               your own trades in trades.yaml
       │  typed records: FxRate, PriceBar, Fact, Filing, InsiderTrade, CalendarEvent,
-      │  ResearchNote
+      │  ResearchNote, Trade
       ▼
 raw_fx, raw_prices,            DuckDB file, or DuckLake (SQLite catalog + Parquet)
 raw_facts, raw_filings,
 raw_insider_trades,
 raw_calendar, raw_theses,
 raw_reviews, raw_checks,
-companies
+raw_trades, companies
       │  concept_map: US-GAAP, IFRS and manual tags → one concept set
       ▼
 marts.fin_annual,              SQLMesh view models in src/wl/transform/, built after
@@ -101,6 +102,32 @@ left it unchanged, and `open` until a review moves it. A results date in the fil
 Yahoo's estimate of it. Claude reads the notes through `research` and `thesis`, and `signals`
 flags a company that has reported since its last review.
 
+### Positions
+
+What you own is worked out from your trades. List every buy and sell in `trades.yaml`
+(gitignored), oldest first; the example explains each field:
+
+```sh
+cp trades.example.yaml trades.yaml
+```
+
+`wl refresh trades` loads the file (no network), and you can tell Claude "I bought 2 ACME at
+41.40": its `add_trade` tool appends the trade, and `remove_trade` takes one back. A trade has
+to be for a company on the watchlist, in the currency its listing trades in, and a sell cannot
+exceed what the earlier trades left.
+
+- The **cost** of a position is its average cost with fees included. A sell takes out its
+  share of that cost and realises its proceeds, after the fee, minus that share. When a
+  position is sold out, the next buy starts a new one with its own cost.
+- Gains are shown in the trading currency and in **EUR**. The EUR cost uses the ECB rate of
+  each buy day (or the `eur_rate` you type in, if your broker gave you another one) and the
+  EUR value uses the latest rate, so the EUR gain includes the currency's move.
+- Gains are price gains: dividends you received are not counted.
+
+Claude reads them through `positions` and `trades`. In `signals`, every row of a company you
+hold is marked `held` and comes first, and the `position` category adds what a holding has to
+decide on (see [signals](#ask-claude-about-your-watchlist)).
+
 ## Outputs
 
 **`exports/valuation.json`**, one row per company: latest price and date, 52-week low, high and
@@ -125,6 +152,9 @@ like "which companies have net cash and trade below 10× EV/EBITDA?".
 | `signals` | what deserves attention: price, fundamental, insider and filing events and conditions per company, results dates ahead, and research notes due a review |
 | `research` | your view of each company from `research/<slug>.yaml`: since when, the last review, open checks, last and next results days |
 | `thesis` | one company's thesis in full: the checks, the reviews newest first and the dates ahead |
+| `positions` | what you hold, from `trades.yaml`: shares, average cost, value and gain per position in its currency and in EUR, your view of it, and the total |
+| `trades` | your trades, oldest first, with the position and cost each leaves and what each sell realised |
+| `add_trade`, `remove_trade` | record a buy or sell you report in `trades.yaml`, or take one back |
 | `financials` | one company's annual figures in millions of its reporting currency, plus the TTM figures `valuation` uses |
 | `prices` | daily closes and volumes for the last N days (a year by default) |
 | `gaps` | figures missing from each company's latest fiscal year, or a year out of date |
@@ -166,11 +196,22 @@ thing worth a look, computed from the stored data whenever the marts build.
   day until it knows the next one, so a past results row is the day it reported;
 - research: from your notes, a review that strengthened, weakened or mixed a thesis, an open
   check falling due, and `review_due`, a standing row for a company that reported after its
-  last review.
+  last review;
+- position: from your trades and notes together. For a company you hold: a review that moved
+  its thesis while you held it (`holding_weakened`, `holding_mixed`, `holding_strengthened`),
+  a check that failed or only partly passed (`holding_check_failed`, `holding_check_partly`),
+  and `holding_down` or `holding_up`, standing rows for a holding 15% below or 30% above its
+  cost. For a company you do not hold: `buy_candidate`, a standing row when its thesis
+  strengthened and it sits in the lower 40% of its 52-week range, or is cheaper than the
+  watchlist's median on EV/EBITDA or FCF yield. It is a prompt to look closer, not a
+  recommendation.
+
+Every row also says whether you hold the company (`held`); those rows come first, and
+`signals(held=true)` lists only them.
 
 The thresholds sit at the top of `transform/models/signals.sql`, and the detail behind them is
-in the `price_signals`, `fundamental_signals`, `insider_trades`, `calendar` and `research`
-views and `raw_filings`, `raw_reviews` and `raw_checks`.
+in the `price_signals`, `fundamental_signals`, `insider_trades`, `calendar`, `research`,
+`positions` and `trades` views and `raw_filings`, `raw_reviews` and `raw_checks`.
 
 **Charts.** In Claude Desktop, `prices`, `financials` and `valuation` render as charts in the
 conversation, through [MCP Apps](https://modelcontextprotocol.io/specification/draft/extensions/apps):
@@ -234,7 +275,7 @@ on a Mac and on a VPS.
 
 | Command | What it does |
 |---|---|
-| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders\|calendar\|research]` | fetch data (`research` reloads your notes), then rebuild the marts |
+| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders\|calendar\|research\|trades]` | fetch data (`research` reloads your notes, `trades` your trades), then rebuild the marts |
 | `wl export` | write the dashboard JSON files |
 | `wl mcp` | serve the data to Claude over MCP (stdio) |
 | `wl gaps` | concepts missing from each company's latest fiscal year, and years out of date |
@@ -255,6 +296,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | `WL_WATCHLIST_PATH` | `watchlist.yaml` | |
 | `WL_MANUAL_DIR` | `financials` | hand-entered figures (`financials: manual`, or years a filer's filings lack) |
 | `WL_RESEARCH_DIR` | `research` | your research notes, one `<slug>.yaml` per company |
+| `WL_TRADES_PATH` | `trades.yaml` | your own buys and sells |
 | `WL_PRICE_HISTORY_DAYS` | `400` | days of price and FX history fetched on each refresh |
 | `WL_FILINGS_HISTORY_DAYS` | `365` | days of SEC filings and Form 4s fetched |
 | `WL_HTTP_TIMEOUT_S` | `30` | |
@@ -275,6 +317,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | European prices | Yahoo via yfinance (`yahoo` extra) | any exchange Yahoo covers | none; unofficial, personal use |
 | Results and dividend dates | Yahoo's calendar via yfinance (`yahoo` extra) | any company with a Yahoo symbol; estimates | none; unofficial, personal use |
 | Research notes | `research/<slug>.yaml`, written by you | any company you keep notes on | none |
+| Trades | `trades.yaml`, written by you or by Claude's `add_trade` | companies on the watchlist | none |
 | Euronext prices | live.euronext.com price history download | Amsterdam, Brussels, Dublin, Lisbon, Milan, Oslo, Paris (needs the ISIN) | none |
 | Manual financials | `financials/<slug>.yaml`, typed in from the annual report | any company, alone or for years its filings lack | none |
 | LEI lookup | GLEIF | all | none |
@@ -289,6 +332,7 @@ An XBRL figure always wins over a manual one for the same year.
 watchlist.example.yaml  example companies; copy to watchlist.yaml (gitignored) and edit
 financials.example/     a hand-entered financials file; copies go in financials/ (gitignored)
 research.example/       a research notes file; copies go in research/ (gitignored)
+trades.example.yaml     example trades; copy to trades.yaml (gitignored) and list your own
 src/wl/
   config.py             typed watchlist model (Pydantic)
   settings.py           WL_* environment settings
@@ -360,6 +404,11 @@ changing the data:
 The first live run confirmed the SEC and ESEF loaders, the LEI-based filings.xbrl.org filter
 and the price providers. What remains worth knowing:
 
+- **Positions**: the EUR cost of a trade needs an ECB rate on or before its day. Rates are
+  kept from the first refresh on (400 days back at that point), so a trade typed in from
+  further back has no EUR cost unless you give it an `eur_rate`. Removing a company from the
+  watchlist while `trades.yaml` still lists its trades makes `refresh trades` fail until you
+  take them out of the file.
 - **LEIs**: ESEF companies without an LEI are skipped until you paste in the output of
   `just resolve-ids`. When GLEIF has no ISIN mapping, search GLEIF by the legal name.
 - **Gaps**: after a refresh, `just gaps` lists the concepts missing from each company's

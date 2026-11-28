@@ -26,7 +26,9 @@ from wl.export import clean, valuation_rows
 from wl.http import make_client
 from wl.pipeline import Job, run_refresh
 from wl.sources import gleif, sec
+from wl.sources.trades import NewTrade  # noqa: TC001  (the add_trade tool's argument)
 from wl.store import Store
+from wl.trades_file import TradesEditError
 from wl.watchlist_file import WatchlistEditError
 
 if TYPE_CHECKING:
@@ -64,8 +66,8 @@ TABLES = {
     "volume against usual, watchlist rank; *_bars_ago counts trading days",
     "fundamental_signals": "one row per company: latest fiscal year's revenue and net income "
     "growth, operating margin change (points), FCF margin, 3-year revenue CAGR",
-    "signals": "one row per notable event or standing condition: category, kind, title, value "
-    "(the `signals` tool reads it)",
+    "signals": "one row per notable event or standing condition: category, kind, title, value, "
+    "and held (we hold shares of the company); the `signals` tool reads it",
     "raw_filings": "filings and announcements of the last year per company; source sec (form, "
     "8-K items; no Form 4s), newsweb (Oslo) or nasdaq (Nasdaq Nordic), where form is the "
     "exchange's category; title, url",
@@ -83,8 +85,17 @@ TABLES = {
     "strengthened, weakened, mixed, unchanged), the period reviewed, note, source_url",
     "raw_checks": "what each thesis waits for: question, due, status (open, passed, partly, "
     "failed, dropped), result and the date judged",
+    "positions": "one row per company we hold shares of (from our trades): shares, avg_cost, "
+    "cost, price, value, gain and gain_pct in the trading currency (ccy); cost_eur, value_eur, "
+    "gain_eur and gain_eur_pct in EUR (cost at each buy day's rate); weight_pct of all open "
+    "positions; realised gains of sells so far",
+    "trades": "one row per trade of ours, oldest first by seq: side, shares, price, fee, the "
+    "eur_rate of its day, and after it shares_after, cost_basis and cost_basis_eur (average "
+    "cost, fees in); a sell has realised and realised_eur",
 }
-SignalCategory = Literal["price", "fundamental", "insider", "filing", "calendar", "research"]
+SignalCategory = Literal[
+    "price", "fundamental", "insider", "filing", "calendar", "research", "position"
+]
 
 # MCP Apps views: one self-contained page, built from ui/ by `just ui`, drawn in hosts that
 # render apps (Claude Desktop); other clients get the same results as text
@@ -104,6 +115,8 @@ hand-entered), filings, exchange announcements, insider trades and results dates
 companies, identified by slug.
 Start with `companies` or `valuation`; for what changed or deserves attention, `signals`.
 For the owner's own view of a company and what it waits for, `research` and `thesis`.
+For what the owner holds and how it is doing, `positions`; `add_trade` records a buy or sell
+the owner reports, `remove_trade` takes one back. Record trades only when the owner says so.
 `financials` gives one company's history in millions of its reporting currency. For anything
 else, call `describe` and then `query` with DuckDB SQL.
 To add a company, find its identifiers with `lookup_company`, then call `add_company`;
@@ -210,7 +223,7 @@ def price_history(store: Store, slug: str, days: int) -> Row:
     }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SignalFilter:
     """Which signals to list: some companies, one category, and how far back and ahead."""
 
@@ -218,21 +231,67 @@ class SignalFilter:
     category: SignalCategory | None = None
     days: int = 30  # events from this many days back
     ahead: int = 30  # to this many days on (calendar dates)
+    held: bool | None = None  # only companies we hold shares of (True) or do not (False)
 
 
 def signals_of(store: Store, wanted: SignalFilter, today: date) -> list[Row]:
-    """Every standing condition, then the events in the window, the furthest ahead first."""
-    slugs, category = wanted.slugs, wanted.category
+    """List holdings first; within each group the events in the window, then what stands."""
+    slugs, category, held = wanted.slugs, wanted.category, wanted.held
     for slug in slugs or ():
         _check_slug(store, slug)
     rows = store.query(
-        "SELECT slug, name, date, category, kind, title, value, standing, url, source "
+        "SELECT slug, name, date, category, kind, title, value, standing, url, source, held "
         "FROM signals WHERE (standing OR date > ?::DATE - ?::INTEGER) "
         "AND date <= ?::DATE + ?::INTEGER "
         "AND (?::VARCHAR IS NULL OR category = ?) "
         "AND (?::VARCHAR[] IS NULL OR list_contains(?, slug)) "
-        "ORDER BY standing, date DESC, slug, kind",
-        [today, max(wanted.days, 1), today, max(wanted.ahead, 0), category, category, slugs, slugs],
+        "AND (?::BOOLEAN IS NULL OR held = ?) "
+        "ORDER BY held DESC, standing, date DESC, slug, kind",
+        [today, max(wanted.days, 1), today, max(wanted.ahead, 0), category, category, slugs, slugs,
+         held, held],
+    )  # fmt: skip
+    return [_cleaned(row) for row in rows]
+
+
+def positions_of(store: Store, today: date) -> Row:
+    """List each open position with its gain, our view of it and what comes next."""
+    rows = store.query(
+        """
+        SELECT p.*, r.view, r.view_since, r.open_checks,
+               (SELECT min(date) FROM calendar AS c
+                WHERE c.slug = p.slug AND c.kind = 'results' AND c.date >= ?) AS next_results
+        FROM positions AS p
+        LEFT JOIN research AS r USING (slug)
+        ORDER BY p.value_eur DESC NULLS LAST, p.slug
+        """,
+        [today],
+    )
+    (total,) = store.query(
+        "SELECT count(*) AS positions, sum(cost_eur) AS cost_eur, sum(value_eur) AS value_eur, "
+        "sum(gain_eur) AS gain_eur, sum(gain_eur) / nullif(sum(cost_eur), 0) * 100 "
+        "AS gain_eur_pct, "
+        # nothing sold is a realised gain of zero; a sell without a EUR rate leaves it unknown
+        "(SELECT CASE WHEN count(*) FILTER (WHERE side = 'sell') = 0 THEN 0.0 "
+        "ELSE sum(realised_eur) END FROM trades) AS realised_eur FROM positions"
+    )
+    return {"positions": [_cleaned(row) for row in rows], "total_eur": _cleaned(total)}
+
+
+def position_row(store: Store, slug: str) -> Row | None:
+    """Return our open position in one company, or None when we hold none."""
+    found = store.query("SELECT * FROM positions WHERE slug = ?", [slug])
+    return _cleaned(found[0]) if found else None
+
+
+def trades_of(store: Store, slug: str | None) -> list[Row]:
+    """List our trades, oldest first, each with the position and cost basis it leaves."""
+    if slug is not None:
+        _check_slug(store, slug)
+    rows = store.query(
+        "SELECT id, slug, name, date, side, shares, price, ccy, fee, eur_rate, note, "
+        "shares_after, cost_basis, cost_basis_eur, realised, realised_eur FROM trades "
+        "WHERE ?::VARCHAR IS NULL OR slug = ? ORDER BY seq",
+        [slug, slug],
     )
     return [_cleaned(row) for row in rows]
 
@@ -283,6 +342,7 @@ def thesis_of(store: Store, slug: str, today: date) -> Row:
     )
     return {
         **_cleaned(summary),
+        "position": position_row(store, slug),
         "checks": [_cleaned(row) for row in checks],
         "reviews": [_cleaned(row) for row in reviews],
         "upcoming": [_cleaned(row) for row in upcoming],
@@ -451,7 +511,7 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         with lock:
             try:
                 return apply()
-            except (live.ChangeRefusedError, WatchlistEditError) as exc:
+            except (live.ChangeRefusedError, WatchlistEditError, TradesEditError) as exc:
                 raise ToolError(str(exc)) from exc
 
     def changed(slug: str, result: live.Change) -> dict[str, object]:
@@ -515,6 +575,7 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         days: int = 30,
         category: SignalCategory | None = None,
         ahead: int = 30,
+        held: bool | None = None,  # noqa: FBT001
     ) -> list[dict[str, object]]:
         """List what deserves attention: notable events and standing conditions per company.
 
@@ -530,7 +591,15 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         estimates, and a past results row is the day the company reported) and research
         (from our notes: a review that strengthened, weakened or mixed a thesis, an open
         check falling due, and review_due, a standing row for a company that reported after
-        its last review). url links the filing, announcement or source.
+        its last review) and position (from our trades: holding_strengthened, holding_weakened
+        or holding_mixed when a review moved the thesis of a company we held, holding_check_*
+        when one of its checks failed or only partly passed, holding_down and holding_up for a
+        holding 15% below or 30% above its cost, and buy_candidate, a standing row for a
+        company we do not hold whose thesis strengthened and that sits low in its 52-week
+        range or is cheaper than the watchlist's median on EV/EBITDA or FCF yield: a prompt to
+        look closer, not a recommendation). url links the filing, announcement or source.
+        held is true on every row of a company we hold shares of, and those rows come first;
+        held=true lists only them ("anything I should act on?"), held=false the rest.
         Each row has a kind, a one-line title and the value behind it. standing true means a
         condition that holds as of the latest data and is always returned; false means an
         event on its date, returned from `days` days back to `ahead` days on (for "who
@@ -539,7 +608,7 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         fundamental_signals, insider_trades, raw_filings and calendar (via `query`).
         """
         today = datetime.now(UTC).date()
-        wanted = SignalFilter(slugs, category, days, ahead)
+        wanted = SignalFilter(slugs, category, days, ahead, held)
         return read(lambda store: signals_of(store, wanted, today))
 
     @server.tool(annotations=_READ)
@@ -562,12 +631,67 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
     def thesis(slug: str) -> dict[str, object]:
         """One company's thesis in full: the view, every check, the reviews and dates ahead.
 
+        position is our holding, if we have one (see `positions`).
         checks come open first, by due date; a judged check has its result and the date it
         was judged. reviews come newest first, each with its change and the source behind it.
         upcoming lists the calendar from today on (results, dividends, other dates to watch).
         """
         today = datetime.now(UTC).date()
         return read(lambda store: thesis_of(store, slug, today))
+
+    @server.tool(annotations=_READ)
+    def positions() -> dict[str, object]:
+        """List what the owner holds: one row per open position, and the total in EUR.
+
+        Start here for "what do I hold?" or "how are my positions doing?". Per position: shares,
+        avg_cost and cost (average cost, fees included), the latest price and value, gain and
+        gain_pct in the trading currency (ccy), and cost_eur, value_eur, gain_eur and
+        gain_eur_pct in EUR, where the cost uses each buy day's rate and the value today's, so
+        the EUR gain includes the currency's move. weight_pct is its share of all positions,
+        realised the gains of sells so far. view, open_checks and next_results come from the
+        research notes and the calendar. Gains are price gains: dividends are not counted.
+        total_eur sums the open positions; its realised_eur covers every sell, closed
+        positions included. For the trades behind a position: `trades`.
+        """
+        today = datetime.now(UTC).date()
+        return read(lambda store: positions_of(store, today))
+
+    @server.tool(annotations=_READ)
+    def trades(slug: str | None = None) -> list[dict[str, object]]:
+        """List the owner's trades, oldest first, optionally one company's.
+
+        Each row has the trade (id, side, shares, price, fee, the EUR rate of its day) and what
+        it leaves: shares_after, cost_basis and cost_basis_eur. A sell also has realised and
+        realised_eur: its proceeds after the fee minus the average cost of the shares sold.
+        """
+        return read(lambda store: trades_of(store, slug))
+
+    @server.tool(annotations=_EDIT)
+    def add_trade(trade: NewTrade) -> dict[str, object]:
+        """Record a buy or sell the owner made, in trades.yaml, and return the position.
+
+        Only call it when the owner reports a trade. price is per share in the listing's
+        currency and fee in the same currency; date defaults to today; id is the broker's order
+        id if the owner gives one (one is made up otherwise); eur_rate is the rate the owner
+        actually got (units of the trade currency per EUR), else the ECB rate of the day
+        applies. Refused for a company that is not on the watchlist, a sell of more shares than
+        held, or a date before the last trade in the file. trades.yaml.bak keeps the previous
+        file. Returns the trade's id and the company's position after it (null once sold out).
+        """
+        today = datetime.now(UTC).date()
+        recorded = change(lambda: live.add_trade(settings, trade, today))
+        position = read(lambda store: position_row(store, trade.slug))
+        return {"trade": recorded.trade_id, "report": recorded.report, "position": position}
+
+    @server.tool(annotations=_REMOVE)
+    def remove_trade(id: str) -> dict[str, object]:  # noqa: A002
+        """Take a trade out of trades.yaml by its id (see `trades`), e.g. one entered by mistake.
+
+        Only call it when the owner asks. Refused when the remaining trades no longer add up
+        (a later sell would exceed what is held). trades.yaml.bak keeps the previous file.
+        """
+        report = change(lambda: live.remove_trade(settings, id))
+        return {"removed": id, "report": report}
 
     @server.tool(annotations=_READ)
     def gaps() -> list[dict[str, object]]:
@@ -596,7 +720,8 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
 
         Takes a minute or two, rewrites the local data and rebuilds the marts. Only call it
         when the user asks for fresh data. Leave `what` empty to refresh everything.
-        `research` only reloads the notes in research/<slug>.yaml, without the network.
+        `research` only reloads the notes in research/<slug>.yaml, and `trades` the trades
+        in trades.yaml, both without the network.
         """
         with lock:
             return refresh_data(settings, what)

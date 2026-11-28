@@ -25,6 +25,7 @@ from wl.models import (
     InsiderTrade,
     PriceBar,
     ResearchNote,
+    Trade,
 )
 from wl.signal_sources import (
     UNCOVERED,
@@ -35,6 +36,7 @@ from wl.signal_sources import (
     insiders_source,
 )
 from wl.sources import bafin, edgar, fx, nasdaq_nordic, newsweb, research, yahoo_calendar
+from wl.sources import trades as trades_source
 from wl.sources.bafin import BafinProvider
 from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.sources.edgar import EdgarFilingsProvider, EdgarInsidersProvider
@@ -67,10 +69,13 @@ class Job(StrEnum):
     INSIDERS = "insiders"
     CALENDAR = "calendar"
     RESEARCH = "research"
+    TRADES = "trades"
 
 
 # What a watchlist change fetches for its company; the other jobs wait for a refresh.
 CORE_JOBS = (Job.FX, Job.PRICES, Job.FINANCIALS)
+# Jobs that read one source for the whole list, whichever companies a refresh was asked for.
+WHOLE_LIST_JOBS = (Job.FX, Job.TRADES)
 
 
 @dataclass
@@ -116,6 +121,29 @@ class FxJob:
         currencies = watchlist.currencies()
         rows = self.write(self.fetch(currencies))
         return RunReport(Job.FX, rows=rows, ok=sorted(currencies))
+
+
+@dataclass(frozen=True, slots=True)
+class TradesJob:
+    """The owner's trades, read from one file for the whole watchlist.
+
+    The file is all or nothing: a file that is missing or does not load writes nothing, so
+    the store keeps the trades it had. Its report names the file's job instead of a company.
+    """
+
+    load: Callable[[Watchlist], list[Trade]]
+    write: Callable[[Sequence[Trade]], int]
+
+    def run(self, watchlist: Watchlist) -> RunReport:
+        try:
+            trades = self.load(watchlist)
+        except MissingIdentifierError as exc:
+            return RunReport(Job.TRADES, skipped={Job.TRADES: str(exc)})
+        except ProviderError as exc:
+            log.warning("refresh.failed", job=Job.TRADES, error=str(exc))
+            return RunReport(Job.TRADES, failed={Job.TRADES: str(exc)})
+        rows = self.write(trades)
+        return RunReport(Job.TRADES, rows=rows, ok=sorted({trade.slug for trade in trades}))
 
 
 @dataclass(frozen=True)
@@ -175,7 +203,7 @@ def run_refresh(
     """Run some jobs, or all of them, then rebuild the marts once the store is closed.
 
     With ``slugs``, the per-company jobs cover those companies only; FX still covers every
-    currency on the watchlist.
+    currency on the watchlist, and the trades file is always read whole.
     """
     chosen = watchlist
     if slugs is not None:
@@ -185,7 +213,7 @@ def run_refresh(
         built = build_jobs(store, client, settings)
         selected = built.items() if jobs is None else [(job, built[job]) for job in jobs]
         reports = [
-            selected_job.run(watchlist if name is Job.FX else chosen)
+            selected_job.run(watchlist if name in WHOLE_LIST_JOBS else chosen)
             for name, selected_job in selected
         ]
     build_marts(settings)
@@ -262,6 +290,10 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
         Job.INSIDERS: insiders,
         Job.CALENDAR: calendar,
         Job.RESEARCH: notes,
+        Job.TRADES: TradesJob(
+            load=partial(trades_source.load_trades, settings.trades_path),
+            write=store.replace_trades,
+        ),
     }
 
 

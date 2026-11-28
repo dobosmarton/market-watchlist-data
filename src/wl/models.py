@@ -144,6 +144,25 @@ class ResearchNote(_Record):
     events: tuple[CalendarEvent, ...]
 
 
+type TradeSide = Literal["buy", "sell"]
+
+
+class Trade(_Record):
+    """One of the owner's own share trades, from the trades file."""
+
+    id: str  # unique: the broker's order id, or any label
+    seq: int  # its place in the file; orders trades of the same day
+    slug: str
+    date: date
+    side: TradeSide
+    shares: float  # fractions allowed
+    price: float  # per share, in ccy
+    ccy: str  # the company's listing currency
+    fee: float  # in ccy
+    eur_rate: float | None  # units of ccy per EUR actually paid; the ECB rate applies when unset
+    note: str | None
+
+
 @dataclass(frozen=True)
 class DateRange:
     """Inclusive range of calendar days."""

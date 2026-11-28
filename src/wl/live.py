@@ -1,8 +1,11 @@
-"""Change the watchlist and publish the result at once.
+"""Change the watchlist or the trades file and publish the result at once.
 
 Adding or updating a company edits ``watchlist.yaml``, fetches that company's prices and
 financials, rebuilds the marts and rewrites the dashboard exports. If its prices cannot be
 fetched the change is undone, so the list never gains an entry that shows nothing.
+
+Adding or removing a trade edits ``trades.yaml`` and reloads it. A trade that does not fit
+(an unknown company, a sell of more than is held) is refused before the file is touched.
 """
 
 from __future__ import annotations
@@ -10,15 +13,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from wl import watchlist_file
+from wl import trades_file, watchlist_file
 from wl.config import load_watchlist
 from wl.export import write_exports
 from wl.marts import build_marts
 from wl.pipeline import CORE_JOBS, Job, RunReport, run_refresh
+from wl.sources.trades import NewTrade, TradeEntry, to_trades
 from wl.store import Store
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
+    from datetime import date
     from pathlib import Path
 
     from wl.config import Company
@@ -33,6 +38,12 @@ class ChangeRefusedError(ValueError):
 class Change:
     report: list[str]  # the refresh report lines for the company
     hints: list[str]  # what is still missing, and how to fill it in
+
+
+@dataclass(frozen=True, slots=True)
+class TradeRecorded:
+    trade_id: str  # the id it was filed under: the one given, or one made up
+    report: list[str]  # the refresh report lines for the trades
 
 
 def add_company(settings: Settings, company: Company, *, force: bool = False) -> Change:
@@ -50,6 +61,68 @@ def remove_company(settings: Settings, slug: str) -> None:
     watchlist_file.remove(_existing(settings.watchlist_path), slug)
     _forget(settings, slug)
     _export(settings)
+
+
+def add_trade(settings: Settings, trade: NewTrade, today: date) -> TradeRecorded:
+    """Append a reported trade (dated today unless it says otherwise) and reload the trades."""
+    watchlist = load_watchlist(_existing(settings.watchlist_path))
+    path = settings.trades_path
+    try:
+        listed = trades_file.read(path)
+        entry = _filed(trade, listed, today)
+        to_trades([*listed, entry], watchlist)
+    except ValueError as exc:
+        raise ChangeRefusedError(str(exc)) from exc
+    previous = trades_file.append(path, entry)
+    report = _reload_trades(settings, lambda: trades_file.restore(path, previous))
+    return TradeRecorded(trade_id=entry.id, report=report)
+
+
+def remove_trade(settings: Settings, trade_id: str) -> list[str]:
+    """Take a trade out of the trades file and reload it; returns the refresh report."""
+    watchlist = load_watchlist(_existing(settings.watchlist_path))
+    path = settings.trades_path
+    try:
+        to_trades([e for e in trades_file.read(path) if e.id != trade_id], watchlist)
+    except ValueError as exc:
+        msg = f"removing {trade_id} leaves the trades inconsistent: {exc}"
+        raise ChangeRefusedError(msg) from exc
+    previous = trades_file.remove(path, trade_id)
+    return _reload_trades(settings, lambda: trades_file.restore(path, previous))
+
+
+def _filed(trade: NewTrade, listed: Sequence[TradeEntry], today: date) -> TradeEntry:
+    """Give a reported trade the date and id it is filed under, after the trades listed."""
+    day = trade.date or today
+    if listed and day < listed[-1].date:
+        msg = (
+            f"the trade is dated {day}, before the last trade listed ({listed[-1].date}); "
+            "trades are listed oldest first, so add it to the file by hand at the right place"
+        )
+        raise ValueError(msg)
+    taken = {entry.id for entry in listed}
+    if trade.id in taken:
+        msg = f"a trade with id {trade.id!r} is already listed"
+        raise ValueError(msg)
+    trade_id = trade.id or _unused_id(f"{trade.slug}-{day:%Y%m%d}", taken)
+    return TradeEntry(id=trade_id, date=day, **trade.model_dump(exclude={"id", "date"}))
+
+
+def _unused_id(stem: str, taken: set[str]) -> str:
+    """Return the first of stem-1, stem-2, ... that no trade uses yet."""
+    return next(f"{stem}-{n}" for n in range(1, len(taken) + 2) if f"{stem}-{n}" not in taken)
+
+
+def _reload_trades(settings: Settings, undo: Callable[[], None]) -> list[str]:
+    """Load the edited file into the store; put the file back if it does not load.
+
+    A file that fails to load writes nothing, so the store keeps the trades it had.
+    """
+    (report,) = run_refresh(settings, load_watchlist(settings.watchlist_path), [Job.TRADES])
+    if report.failed:
+        undo()
+        raise ChangeRefusedError("; ".join(report.failed.values()))
+    return report.lines()
 
 
 def _apply(

@@ -30,10 +30,17 @@
 - Research notes (`research/<slug>.yaml`, gitignored; `research.example/acme.yaml` documents
   the format and a test loads it) are the owner's own view. The current view is derived in
   `marts.research`, never stored; keep the example and `sources/research.py` in step.
+- Trades (`trades.yaml`, gitignored; `trades.example.yaml` documents the format and a test
+  loads it) are the owner's own buys and sells, read whole by `Job.TRADES`. Positions are
+  derived in `marts.trades` and `marts.positions` (average cost, fees in; EUR at each trade
+  day's rate), never stored. The file is written only by `wl.trades_file`, through
+  `live.add_trade` and `live.remove_trade`. `signals` marks rows of held companies (`held`).
+- SQLMesh rewrites `concat_ws` so that one NULL part empties the whole string; build such
+  text with `CASE ... ELSE '' END` parts instead.
 - `make_client` sends `sec_user_agent` (a name and email) to SEC hosts only; every other host
   gets `TOOL_USER_AGENT`, the tool's name without a contact address.
 - `watchlist.yaml` is written only by `wl.watchlist_file`, which edits entry blocks as text and
   checks the result against the intended list; tests point `watchlist_path` at a tmp file.
 - A company's data source is chosen in `watchlist.yaml`, never by branching on slugs in code.
   `financials/<slug>.yaml` also adds typed years to an `sec`/`esef` company (`WithManualYears`).
-- Do not commit `.env`, `data/`, `exports/`, `financials/` or `research/`.
+- Do not commit `.env`, `data/`, `exports/`, `financials/`, `research/` or `trades.yaml`.

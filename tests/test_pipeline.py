@@ -392,10 +392,8 @@ def test_refresh_for_some_companies_still_covers_every_currency(
     monkeypatch.setattr(pipeline, "build_marts", _no_rebuild)
     reports = pipeline.run_refresh(settings, watchlist, slugs=["euro-co"])
     assert [r.job for r in reports] == list(Job)
-    assert seen == {
-        Job.FX: ["acme", "euro-co"],
-        **{job: ["euro-co"] for job in list(Job)[1:]},
-    }
+    whole_list = {Job.FX: ["acme", "euro-co"], Job.TRADES: ["acme", "euro-co"]}
+    assert seen == {**{job: ["euro-co"] for job in Job}, **whole_list}
     with Store.open(settings, read_only=True) as store:
         assert len(store.query("SELECT * FROM companies")) == 2  # the whole list is synced
 

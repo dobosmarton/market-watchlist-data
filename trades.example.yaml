@@ -1,0 +1,23 @@
+# Your own share trades, oldest first. Copy this file to trades.yaml (gitignored) and list
+# every buy and sell; `wl refresh trades` loads it, and Claude's `add_trade` appends to it.
+# Positions are never typed in: they are what the trades add up to. The cost of a position is
+# its average cost with fees included, and a sell takes its share of that cost out.
+trades:
+  - id: OR-EXAMPLE1           # unique: the broker's order id, or any label
+    slug: acme                # a company on the watchlist
+    date: 2026-10-26
+    side: buy                 # buy | sell
+    shares: 10                # fractions are allowed
+    price: 45.00              # per share, in the currency the listing trades in
+    fee: 1.00                 # optional, same currency
+    note: First position after the Q3 review   # optional
+
+  - id: OR-EXAMPLE2
+    slug: acme
+    date: 2026-10-27
+    side: sell
+    shares: 4
+    price: 50.00
+    fee: 1.00
+    # eur_rate: 1.12          # optional: the rate you actually got (units of the trade
+    #                           currency per EUR). Without it the ECB rate of the day applies.
