@@ -52,7 +52,7 @@ long_term:
       source_url: https://example.com/widget-outlook-2032
 
 # The market's mood over the last months, kept apart from the trend above: how much
-# enthusiasm is already in the prices.
+# enthusiasm is already in the prices. Peak hype lowers the score, a washed-out mood raises it.
 hype:
   level: none                  # none | building | peak | deflating | washed_out
   summary: No unusual attention; peer valuations sit near their ten-year middle.

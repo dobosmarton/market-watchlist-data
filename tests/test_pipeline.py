@@ -15,7 +15,7 @@ from wl.pipeline import CompanyJob, FxJob, Job, RunReport, build_jobs
 from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.store import Store
 
-from .conftest import acme_facts, make_company, one, us_fact
+from .conftest import H1_2025, acme_facts, half_year, make_company, manual_fact, one, us_fact
 
 _IN_2025 = date(2025, 6, 1)  # the fixtures' FY2024 is the latest year a report is due for
 
@@ -145,52 +145,18 @@ def test_fin_annual_derives_esef_shares_and_dna_and_reads_extension_tags(store: 
     assert one(store, "SELECT capex, shares_diluted, dna FROM fin_annual") == (4e7, 4e7, 4.5e7)
 
 
-def _manual(concept: str, value: float, *, flow: bool = True) -> Fact:
-    """Build a typed figure for ACME's fiscal 2024, as ``financials/acme.yaml`` gives it."""
-    fact = us_fact(concept, value, start=date(2024, 1, 1) if flow else None, end=date(2024, 12, 31))
-    return fact.model_copy(update={"taxonomy": "manual", "source": "manual", "form": "manual"})
-
-
 def test_manual_figures_fill_gaps_but_never_override_xbrl(loaded: Store) -> None:
     loaded.replace_facts("acme", [
         *acme_facts(without="LongTermDebtNoncurrent"),
-        _manual("revenue", 1.0),
-        _manual("debt_total", 7e8, flow=False),
+        manual_fact("revenue", 1.0),
+        manual_fact("debt_total", 7e8, flow=False),
     ])  # fmt: skip
     assert one(loaded, "SELECT revenue, debt FROM fin_annual") == (2e9, 7e8)
 
 
 # ---------------------------------------------------------------- trailing twelve months
-def _quarterly(tag: str, value: float, *, start: date | None, end: date, unit: str = "USD") -> Fact:
-    fact = us_fact(tag, value, start=start, end=end, unit=unit)
-    return fact.model_copy(update={"form": "10-Q", "filed": date(2025, 8, 1)})
-
-
-H1_2025, H1_2024 = (date(2025, 1, 1), date(2025, 6, 30)), (date(2024, 1, 1), date(2024, 6, 30))
-
-
-def _half_year(*, without_prior: str | None = None) -> list[Fact]:
-    """ACME's 2025 half-year 10-Q: year to date, last year's comparatives, the balance sheet."""
-    facts = [
-        _quarterly("Revenues", 1.2e9, start=H1_2025[0], end=H1_2025[1]),
-        _quarterly("Revenues", 0.9e9, start=H1_2024[0], end=H1_2024[1]),
-        _quarterly("NetIncomeLoss", 8e7, start=H1_2025[0], end=H1_2025[1]),
-        _quarterly("NetIncomeLoss", 4e7, start=H1_2024[0], end=H1_2024[1]),
-        _quarterly("CashAndCashEquivalentsAtCarryingValue", 6e8, start=None, end=H1_2025[1]),
-        _quarterly(
-            "WeightedAverageNumberOfDilutedSharesOutstanding", 1.1e8,
-            start=date(2025, 4, 1), end=H1_2025[1], unit="shares",
-        ),
-        # the prior year-end balance sheet repeated in the 10-Q must not replace the 10-K's
-        _quarterly(
-            "CashAndCashEquivalentsAtCarryingValue", 9e8, start=None, end=date(2024, 12, 31)
-        ),
-    ]  # fmt: skip
-    return [f for f in facts if not (f.tag == without_prior and f.period_end == H1_2024[1])]
-
-
 def test_ttm_adds_this_year_to_date_and_drops_last_years(loaded: Store) -> None:
-    loaded.replace_facts("acme", [*acme_facts(), *_half_year()])
+    loaded.replace_facts("acme", [*acme_facts(), *half_year()])
     row = one(
         loaded,
         "SELECT basis, period_end, revenue, net_income, op_income, cash, debt, shares_diluted "
@@ -202,15 +168,19 @@ def test_ttm_adds_this_year_to_date_and_drops_last_years(loaded: Store) -> None:
 
 def test_ttm_of_a_spin_off_starts_from_its_typed_last_year(loaded: Store) -> None:
     # 10-Qs only (no 10-K yet), plus the year before the spin-off typed in from its Form 10
-    typed = [_manual("revenue", 2e9), _manual("net_income", 1e8), _manual("cash", 5e8, flow=False)]
-    loaded.replace_facts("acme", [*typed, *_half_year()])
+    typed = [
+        manual_fact("revenue", 2e9),
+        manual_fact("net_income", 1e8),
+        manual_fact("cash", 5e8, flow=False),
+    ]
+    loaded.replace_facts("acme", [*typed, *half_year()])
     row = one(loaded, "SELECT basis, revenue, net_income, cash FROM fin_ttm WHERE slug = 'acme'")
     assert row == ("ttm", 2.3e9, 1.4e8, 6e8)
     assert one(loaded, "SELECT cash FROM fin_annual") == (5e8,)
 
 
 def test_ttm_keeps_the_annual_value_without_last_years_comparative(loaded: Store) -> None:
-    loaded.replace_facts("acme", [*acme_facts(), *_half_year(without_prior="Revenues")])
+    loaded.replace_facts("acme", [*acme_facts(), *half_year(without_prior="Revenues")])
     basis, period_end, revenue, net_income = one(
         loaded, "SELECT basis, period_end, revenue, net_income FROM fin_ttm WHERE slug = 'acme'"
     )

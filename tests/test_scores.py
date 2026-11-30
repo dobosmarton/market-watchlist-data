@@ -1,0 +1,372 @@
+from __future__ import annotations
+
+from datetime import date
+from typing import TYPE_CHECKING, cast
+
+import pytest
+
+from wl.mcp_server import industries_of, score_of, scores_of, thesis_of
+from wl.models import IndustryBenchmark, ListingFigures, MonthlyClose, PriceHistory
+from wl.sources.trades import TradeEntry, to_trades
+
+from .conftest import Fields, half_year, manual_fact, with_industry, with_notes
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from wl.config import Watchlist
+    from wl.store import Row, Store
+
+TODAY = date(2026, 11, 28)
+REPORTED = 18.333  # ACME's own EV/EBITDA: (50 x 100m shares + 500m net debt) / 300m
+
+
+# ---------------------------------------------------------------- helpers
+def reported_peers(*ebitdas: float, **figures: float) -> list[Fields]:
+    """Peers A, B, C with these EBITDAs in their reports, 300 debt and 100 cash in USD."""
+    return [
+        {"name": n, "yahoo": n, "reported": {
+            "period_end": "2025-12-31", "ccy": "USD", "unit": "units", "ebitda": e,
+            "cash": 100.0, "debt": 300.0, "source_url": "https://example.com/report", **figures}}
+        for n, e in zip("ABC", ebitdas, strict=True)
+    ]  # fmt: skip
+
+
+def figures(symbol: str, multiple: float, slug: str | None = None) -> ListingFigures:
+    """Yahoo figures in USD with this EV/EBITDA: enterprise value 1,200 over the EBITDA."""
+    return ListingFigures(
+        symbol=symbol, slug=slug, name=symbol, as_of=TODAY, ccy="USD", fin_ccy="USD",
+        market_cap=1000.0, ebitda=1200.0 / multiple, debt=300.0, cash=100.0, net_income=50.0,
+        revenue=800.0, change_52w=0.0, source="yahoo",
+    )  # fmt: skip
+
+
+def with_peers(store: Store, *peers: float, company: float = REPORTED) -> None:
+    """Yahoo's EV/EBITDA for ACME (by default the same as its reports) and peers A, B, C."""
+    store.upsert_listing_figures([
+        figures("ACME", company, "acme"),
+        *(figures(symbol, value) for symbol, value in zip("ABC", peers, strict=True)),
+    ])  # fmt: skip
+
+
+def with_history(store: Store, *closes: float) -> None:
+    """Month-end closes from April 2025 on (ACME's fiscal 2024 is known from April 2025)."""
+    months = [date(2025 + (3 + n) // 12, (3 + n) % 12 + 1, 28) for n in range(len(closes))]
+    store.replace_price_history("acme", [PriceHistory(
+        slug="acme",
+        closes=tuple(MonthlyClose(slug="acme", date=day, close=close, ccy="USD", source="t")
+                     for day, close in zip(months, closes, strict=True)),
+        splits=(),
+    )])  # fmt: skip
+
+
+def with_benchmark(store: Store, ev_ebitda: float) -> None:
+    store.replace_benchmarks("Europe", [IndustryBenchmark(
+        source="damodaran", region="Europe", industry="Machinery", as_of=date(2026, 1, 5),
+        firms=210, ev_ebitda=ev_ebitda, pe=None, ev_sales=None,
+    )])  # fmt: skip
+
+
+def with_scored_company(store: Store, tmp_path: Path) -> None:
+    """ACME with a strengthened thesis, peers 25% dearer and a building hype: a buy."""
+    with_notes(store, "strengthened")
+    hype = {
+        "level": "building", "summary": "Rising attention.", "reviewed": "2026-11-28",
+        "evidence": [{"claim": "Peers up 60%.", "date": "2026-11-28",
+                      "source_url": "https://example.com/peers"}],
+    }  # fmt: skip
+    with_industry(store, tmp_path, hype=hype)
+    with_peers(store, 20.0, 24.444, 30.0)
+
+
+def parts(store: Store) -> dict[str, float]:
+    rows = store.query("SELECT part, round(score, 3) AS score FROM score_parts WHERE slug = 'acme'")
+    return {str(row["part"]): float(str(row["score"])) for row in rows}
+
+
+def reasons(store: Store) -> dict[str, str]:
+    rows = store.query("SELECT part, reason FROM score_parts WHERE slug = 'acme'")
+    return {str(row["part"]): str(row["reason"]) for row in rows}
+
+
+def verdict(store: Store) -> Row:
+    (row,) = store.query("SELECT * FROM scores WHERE slug = 'acme'")
+    return row
+
+
+def compared(store: Store) -> Row:
+    (row,) = store.query("SELECT * FROM peer_valuation")
+    return row
+
+
+# ---------------------------------------------------------------- the thesis
+@pytest.mark.parametrize(
+    ("view", "score"),
+    [("strengthened", 2.0), ("open", 0.5), ("mixed", 0.0), ("weakened", -1.0)],
+)
+def test_the_thesis_part_is_our_view_plus_the_record_of_checks(
+    loaded: Store, view: str, score: float
+) -> None:
+    with_notes(loaded, view)  # one check judged, and it passed: half a point more
+
+    assert parts(loaded) == {"thesis": score}
+
+
+def test_the_thesis_part_says_why(loaded: Store) -> None:
+    with_notes(loaded)
+
+    assert reasons(loaded)["thesis"] == (
+        "Our view is weakened since 7 Nov 2026; of the checks judged, 1 passed, 0 partly and "
+        "0 failed."
+    )
+
+
+# ---------------------------------------------------------------- its own history
+def test_history_counts_only_with_three_years_of_months(loaded: Store) -> None:
+    with_notes(loaded)
+
+    # today's EV/EBITDA is 18.3 (price 50, fiscal 2024); the past runs 30..65 a share
+    with_history(loaded, *[30.0 + n for n in range(35)])
+    assert "history" not in parts(loaded)
+
+    with_history(loaded, *[30.0 + n for n in range(36)])
+    (row,) = loaded.query(
+        "SELECT percentile FROM own_valuation WHERE slug = 'acme' AND metric = 'ev_ebitda'"
+    )
+    percentile = float(str(row["percentile"]))
+    assert parts(loaded)["history"] == pytest.approx((50 - percentile) / 25, abs=1e-3)
+    assert reasons(loaded)["history"].startswith("EV/EBITDA of 18.3 is higher than in ")
+
+
+def test_a_short_cycle_history_falls_back_to_the_plain_multiple(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_notes(loaded)
+    with_industry(loaded, tmp_path, cyclical=True)  # one fiscal year: no cycle-adjusted series
+    with_history(loaded, *[30.0 + n for n in range(36)])
+
+    (row,) = loaded.query("SELECT metric FROM score_parts WHERE slug = 'acme' AND part = 'history'")
+
+    assert row["metric"] == "ev_ebitda"
+
+
+def test_history_is_capped_at_two_points(loaded: Store) -> None:
+    with_notes(loaded)
+    with_history(loaded, *[200.0] * 40)  # always far dearer than today
+
+    assert parts(loaded)["history"] == 2.0
+
+
+# ---------------------------------------------------------------- its peers
+def test_peers_count_a_quarter_below_the_median_as_one_point(loaded: Store, tmp_path: Path) -> None:
+    with_notes(loaded)
+    with_industry(loaded, tmp_path)
+    with_peers(loaded, 20.0, 24.444, 30.0)  # 18.3x against a median of 24.4x
+
+    assert parts(loaded)["peers"] == pytest.approx(1.0, abs=1e-3)
+    assert reasons(loaded)["peers"] == (
+        "EV/EBITDA of 18.3 is 25% below the median of 3 Widgets peers (24.4, on trailing "
+        "twelve-month figures)."
+    )
+
+
+def test_peers_are_not_used_when_the_trailing_figures_disagree_with_the_companys_report(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_notes(loaded)
+    with_industry(loaded, tmp_path)
+    with_peers(loaded, 20.0, 24.444, 30.0, company=9.0)  # Yahoo half of what the report gives
+
+    row = compared(loaded)
+
+    assert "peers" not in parts(loaded)
+    assert (row["trusted"], row["basis"], round(float(str(row["ttm_gap_pct"])))) == (
+        False, None, -51,
+    )  # fmt: skip
+
+
+def test_without_trusted_peers_the_broad_average_stands_in_at_half_strength(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_notes(loaded)
+    with_industry(loaded, tmp_path, benchmark={"industry": "Machinery", "region": "Europe"})
+    with_peers(loaded, 20.0, 24.444, 30.0, company=9.0)
+    with_benchmark(loaded, 15.0)
+
+    assert parts(loaded)["peers"] == pytest.approx(-0.444, abs=1e-3)  # 18.3x against 15x, halved
+    assert reasons(loaded)["peers"].endswith(
+        "its peers wait for figures from their reports, since its multiple on trailing figures is "
+        "51% off its own report."
+    )
+
+
+def test_peers_with_reported_figures_are_compared_with_the_companys_report(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_notes(loaded)
+    # each peer's EV is 1,200 USD (market cap 1,000 from Yahoo + 300 debt - 100 cash) over the
+    # EBITDA of its report: 60, 50 and 40, so 20x, 24x and 30x
+    with_industry(loaded, tmp_path, peers=reported_peers(60.0, 50.0, 40.0))
+    with_peers(loaded, 5.0, 5.0, 5.0, company=9.0)  # Yahoo's EBITDA no longer matters
+
+    row = compared(loaded)
+
+    assert (row["peer_data"], row["trusted"]) == ("reported", True)
+    assert row["value"] == pytest.approx(REPORTED, abs=1e-3)
+    assert row["peer_median"] == pytest.approx(24.0)
+    assert reasons(loaded)["peers"].endswith("(24.0, from their annual reports).")
+
+
+def test_equity_accounted_stakes_come_off_a_peers_enterprise_value(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_industry(loaded, tmp_path, peers=reported_peers(50.0, 50.0, 50.0, associates=600.0))
+    with_peers(loaded, 5.0, 5.0, 5.0)
+
+    assert compared(loaded)["peer_median"] == pytest.approx(12.0)  # (1,200 - 600) / 50
+
+
+def test_a_spin_off_without_an_annual_share_count_is_valued_on_its_trailing_filings(
+    loaded: Store, tmp_path: Path
+) -> None:
+    # the year before the spin-off typed in from its Form 10 (no shares), then a 10-Q
+    typed = [
+        manual_fact("revenue", 2e9), manual_fact("net_income", 1e8),
+        manual_fact("cash", 5e8, flow=False),
+    ]  # fmt: skip
+    loaded.replace_facts("acme", [*typed, *half_year()])
+    with_industry(loaded, tmp_path, metric="pe", peers=reported_peers(1.0, 1.0, 1.0))
+    with_peers(loaded, 5.0, 5.0, 5.0)
+
+    (trailing,) = loaded.query("SELECT pe_ttm FROM valuation WHERE slug = 'acme'")
+
+    assert compared(loaded)["reported"] == pytest.approx(float(str(trailing["pe_ttm"])))
+
+
+# ---------------------------------------------------------------- the industry readings
+@pytest.mark.parametrize(
+    ("long_term", "hype", "expected"),
+    [
+        ("strong_tailwind", "peak", {"long_term": 2.0, "hype": -2.0}),
+        ("headwind", "washed_out", {"long_term": -1.0, "hype": 1.0}),
+        ("neutral", "deflating", {"long_term": 0.0, "hype": -0.5}),
+    ],
+)
+def test_the_industry_readings_are_scored_apart(
+    loaded: Store, tmp_path: Path, long_term: str, hype: str, expected: dict[str, float]
+) -> None:
+    with_industry(
+        loaded, tmp_path,
+        long_term={"level": long_term, "summary": "Demand grows.", "reviewed": "2026-11-28"},
+        hype={"level": hype, "summary": "Mood.", "reviewed": "2026-11-28"},
+    )  # fmt: skip
+
+    found = parts(loaded)
+
+    assert {k: found[k] for k in expected} == expected
+    assert reasons(loaded)["long_term"] == (
+        f"Widgets: {long_term.replace('_', ' ')} (reviewed 28 Nov 2026). Demand grows."
+    )
+
+
+# ---------------------------------------------------------------- the score
+def test_missing_parts_share_out_their_weight(loaded: Store, tmp_path: Path) -> None:
+    with_notes(loaded, "strengthened")  # thesis +2.0, weight 0.30
+    with_industry(loaded, tmp_path)
+    with_peers(loaded, 20.0, 24.444, 30.0)  # peers +1.0, weight 0.20
+
+    row = verdict(loaded)
+
+    assert row["score"] == pytest.approx(50 + 25 * (0.3 * 2 + 0.2 * 1) / 0.5, abs=0.01)  # 90
+    assert row["coverage_pct"] == pytest.approx(50.0)
+    assert (row["verdict"], row["action"]) == ("buy", "consider buying")
+    assert str(row["reasons"]).startswith("Our view is strengthened")  # the part that moves it most
+
+
+def test_a_weakened_thesis_never_scores_buy(loaded: Store, tmp_path: Path) -> None:
+    with_notes(loaded, "weakened")  # thesis -1.0
+    with_industry(
+        loaded, tmp_path,
+        long_term={"level": "strong_tailwind", "summary": "s", "reviewed": "2026-11-28"},
+        hype={"level": "washed_out", "summary": "s", "reviewed": "2026-11-28"},
+    )  # fmt: skip
+    with_peers(loaded, 36.0, 40.0, 50.0)  # 18.3x against 40x: peers +2.0
+
+    row = verdict(loaded)
+
+    assert float(str(row["score"])) > 65  # 50 + 25 x (-0.3 + 0.4 + 0.3 + 0.1) / 0.75
+    assert (row["verdict"], row["gate"]) == ("hold", "a weakened thesis cannot score buy")
+
+
+def test_a_low_score_says_sell(loaded: Store, tmp_path: Path) -> None:
+    with_notes(loaded, "weakened")
+    with_industry(loaded, tmp_path)
+    with_peers(loaded, 8.0, 9.0, 10.0)  # 18.3x against 9x: peers -2.0
+
+    row = verdict(loaded)
+
+    assert (row["verdict"], row["action"]) == ("sell", "avoid")
+
+
+def test_a_holding_hears_its_verdict_as_what_to_do_with_it(
+    loaded: Store, tmp_path: Path, watchlist: Watchlist
+) -> None:
+    with_notes(loaded, "weakened")
+    with_industry(loaded, tmp_path)
+    with_peers(loaded, 8.0, 9.0, 10.0)
+    trade = TradeEntry(id="t", slug="acme", date=date(2026, 10, 26), side="buy", shares=1, price=45)
+    loaded.replace_trades(to_trades([trade], watchlist))
+
+    (signal,) = loaded.query("SELECT kind, title, held FROM signals WHERE category = 'score'")
+
+    assert verdict(loaded)["action"] == "consider selling"
+    assert (signal["kind"], signal["held"]) == ("sell", True)
+    assert str(signal["title"]).startswith("Score 15 of 100: consider selling. ")
+
+
+def test_without_a_valuation_part_there_is_no_verdict(loaded: Store) -> None:
+    with_notes(loaded, "strengthened")
+
+    row = verdict(loaded)
+
+    assert (row["verdict"], row["action"]) == (None, "no verdict yet")
+    assert row["gate"] == "needs the thesis and at least one valuation part"
+    assert loaded.query("SELECT * FROM signals WHERE category = 'score'") == []
+
+
+# ---------------------------------------------------------------- tools
+def test_the_scores_tool_ranks_the_companies(loaded: Store, tmp_path: Path) -> None:
+    with_scored_company(loaded, tmp_path)
+
+    (ranked,) = scores_of(loaded)
+
+    assert (ranked["slug"], ranked["verdict"]) == ("acme", "buy")
+
+
+def test_the_score_tool_explains_one_company(loaded: Store, tmp_path: Path) -> None:
+    with_scored_company(loaded, tmp_path)
+
+    detail = score_of(loaded, "acme")
+
+    assert [p["part"] for p in cast("list[Row]", detail["parts"])] == ["thesis", "peers", "hype"]
+    assert [p["symbol"] for p in cast("list[Row]", detail["peers"])] == ["A", "B", "C"]
+    assert cast("Row", detail["industry"])["basis"] == "peers"
+
+
+def test_the_industries_tool_lists_members_peers_and_evidence(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_scored_company(loaded, tmp_path)
+
+    (industry,) = industries_of(loaded)
+
+    assert (industry["key"], industry["companies"], industry["peers"]) == ("widgets", ["acme"], 3)
+    assert cast("list[Row]", industry["evidence"])[0]["claim"] == "Peers up 60%."
+
+
+def test_the_thesis_tool_carries_the_verdict(loaded: Store, tmp_path: Path) -> None:
+    with_scored_company(loaded, tmp_path)
+
+    found = thesis_of(loaded, "acme", TODAY)
+
+    assert cast("Row", found["score"])["verdict"] == "buy"

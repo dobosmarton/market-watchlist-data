@@ -8,9 +8,9 @@ MODEL (
 -- standing = false: an event on that date. The thresholds are in `limits`.
 -- Sources: prices, financials, SEC filings and Form 4s, BaFin directors' dealings, the
 -- announcements of Oslo Børs (NewsWeb) and Nasdaq Nordic, the results calendar, our own
--- research notes (research/<slug>.yaml) and our own trades (trades.yaml).
+-- research notes (research/<slug>.yaml), our own trades (trades.yaml) and the decision score.
 -- held marks every row of a company we hold shares of; the position rows say what a holding
--- has to decide on, and buy_candidate points at companies we do not hold.
+-- has to decide on, and the score rows say which companies to consider buying or selling.
 -- Calendar rows and checks can lie ahead of today; the `signals` tool shows the next weeks.
 WITH limits AS (
     SELECT
@@ -25,8 +25,7 @@ WITH limits AS (
         100.0 AS margin_range_limit,    -- % margins beyond this (tiny revenue) are not compared
         250000.0 AS insider_sale_limit, -- EUR one person sold in the open market in a month
         -15.0 AS holding_down_limit,    -- % a holding at least this far below its cost
-        30.0 AS holding_up_limit,       -- % a holding at least this far above its cost
-        40.0 AS candidate_range_limit   -- % of the 52-week range: at or below counts as low
+        30.0 AS holding_up_limit        -- % a holding at least this far above its cost
 ),
 p AS (SELECT * FROM marts.price_signals CROSS JOIN limits),
 f AS (SELECT * FROM marts.fundamental_signals CROSS JOIN limits),
@@ -122,29 +121,6 @@ held_on AS (
         UNION
         SELECT slug, judged FROM main.raw_checks WHERE judged IS NOT NULL
     ) AS r
-),
--- companies we do not hold whose thesis strengthened and that look cheap on a quick screen:
--- low in their 52-week range, or cheaper than the middle of the watchlist
-medians AS (
-    SELECT
-        median(ev_ebitda) FILTER (WHERE ev_ebitda > 0) AS ev_ebitda_median,
-        median(fcf_yield_pct) AS fcf_yield_median
-    FROM marts.valuation
-),
-screened AS (
-    SELECT
-        v.slug, v.price_date AS date,
-        -- a figure the company lacks is a reason that does not apply, not an unknown
-        coalesce(v.wk52_pos <= l.candidate_range_limit, FALSE) AS low_in_range,
-        coalesce(v.ev_ebitda > 0 AND v.ev_ebitda < m.ev_ebitda_median, FALSE) AS low_ev_ebitda,
-        coalesce(v.fcf_yield_pct > m.fcf_yield_median, FALSE) AS high_fcf_yield,
-        v.wk52_pos, v.ev_ebitda, v.fcf_yield_pct, m.ev_ebitda_median, m.fcf_yield_median
-    FROM marts.valuation AS v
-    JOIN marts.research AS r USING (slug)
-    CROSS JOIN medians AS m
-    CROSS JOIN limits AS l
-    WHERE r.view = 'strengthened'
-        AND v.slug NOT IN (SELECT slug FROM marts.positions)
 ),
 found AS (
     SELECT
@@ -313,24 +289,13 @@ found AS (
     WHERE o.gain_pct <= l.holding_down_limit OR o.gain_pct >= l.holding_up_limit
 
     UNION ALL
+    -- the decision score's verdict, for the companies it says to act on
     SELECT
-        slug, date, 'position', 'buy_candidate',
-        -- the reasons that apply, joined by '; ' (each ends with one, and the last is trimmed)
-        'Not held, thesis strengthened, and ' || rtrim(
-            CASE WHEN low_in_range
-                THEN printf('at %.0f%% of its 52-week range; ', wk52_pos) ELSE '' END
-            || CASE WHEN low_ev_ebitda
-                THEN printf('EV/EBITDA %.1f against a watchlist median of %.1f; ',
-                    ev_ebitda, ev_ebitda_median) ELSE '' END
-            || CASE WHEN high_fcf_yield
-                THEN printf('FCF yield %.1f%% against a median of %.1f%%; ',
-                    fcf_yield_pct, fcf_yield_median) ELSE '' END,
-            '; '
-        ) || '. A prompt to look closer; the valuation is still open.',
-        low_in_range::INTEGER + low_ev_ebitda::INTEGER + high_fcf_yield::INTEGER,
-        TRUE, 'research', NULL
-    FROM screened
-    WHERE low_in_range OR low_ev_ebitda OR high_fcf_yield
+        slug, as_of, 'score', verdict,
+        printf('Score %d of 100: %s. %s', round(score)::INTEGER, action, reasons),
+        score, TRUE, 'score', NULL
+    FROM marts.scores
+    WHERE verdict IN ('buy', 'sell')
 )
 SELECT
     s.slug,

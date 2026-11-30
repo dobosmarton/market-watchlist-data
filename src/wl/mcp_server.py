@@ -108,6 +108,10 @@ TABLES = {
     "its own report (ttm_gap_pct) and its peers are not yet on reported figures",
     "raw_industry_benchmarks": "aggregated industry averages by region (Damodaran, NYU Stern, "
     "yearly): ev_ebitda, pe, ev_sales, firms",
+    "score_parts": "one row per company and part of the decision score (thesis, history, "
+    "peers, long_term, hype): score from -2 to +2, weight, reason",
+    "scores": "one row per company: the decision score (0-100), verdict (buy, hold, sell or "
+    "null), gate, coverage_pct, action in words and the main reasons",
     "positions": "one row per company we hold shares of (from our trades): shares, avg_cost, "
     "cost, price, value, gain and gain_pct in the trading currency (ccy); cost_eur, value_eur, "
     "gain_eur and gain_eur_pct in EUR (cost at each buy day's rate); weight_pct of all open "
@@ -117,7 +121,7 @@ TABLES = {
     "cost, fees in); a sell has realised and realised_eur",
 }
 SignalCategory = Literal[
-    "price", "fundamental", "insider", "filing", "calendar", "research", "position"
+    "price", "fundamental", "insider", "filing", "calendar", "research", "position", "score"
 ]
 
 # MCP Apps views: one self-contained page, built from ui/ by `just ui`, drawn in hosts that
@@ -138,7 +142,8 @@ hand-entered), filings, exchange announcements, insider trades and results dates
 companies, identified by slug.
 Start with `companies` or `valuation`; for what changed or deserves attention, `signals`.
 For the owner's own view of a company and what it waits for, `research` and `thesis`.
-For the narrow industries the companies belong to and how we read them, `industries`.
+For which companies to consider buying, holding or selling, `scores`, and `score` for one
+company's reasons; `industries` for the industry readings behind them.
 For what the owner holds and how it is doing, `positions`; `add_trade` records a buy or sell
 the owner reports, `remove_trade` takes one back. Record trades only when the owner says so.
 `financials` gives one company's history in millions of its reporting currency. For anything
@@ -282,10 +287,12 @@ def positions_of(store: Store, today: date) -> Row:
     rows = store.query(
         """
         SELECT p.*, r.view, r.view_since, r.open_checks,
+               s.score, s.verdict, s.action,
                (SELECT min(date) FROM calendar AS c
                 WHERE c.slug = p.slug AND c.kind = 'results' AND c.date >= ?) AS next_results
         FROM positions AS p
         LEFT JOIN research AS r USING (slug)
+        LEFT JOIN scores AS s USING (slug)
         ORDER BY p.value_eur DESC NULLS LAST, p.slug
         """,
         [today],
@@ -299,6 +306,56 @@ def positions_of(store: Store, today: date) -> Row:
         "ELSE sum(realised_eur) END FROM trades) AS realised_eur FROM positions"
     )
     return {"positions": [_cleaned(row) for row in rows], "total_eur": _cleaned(total)}
+
+
+def scores_of(store: Store) -> list[Row]:
+    """Rank every company by its decision score, with its verdict and main reasons."""
+    rows = store.query(
+        "SELECT slug, name, round(score, 1) AS score, verdict, action, gate, coverage_pct, "
+        "parts, held, view, reasons, as_of FROM scores ORDER BY score DESC NULLS LAST, slug"
+    )
+    return [_cleaned(row) for row in rows]
+
+
+def score_of(store: Store, slug: str) -> Row:
+    """One company's score in full: every part, its own history and its peers."""
+    _check_slug(store, slug)
+    found = store.query("SELECT * FROM scores WHERE slug = ?", [slug])
+    if not found:
+        msg = f"no score for {slug}: it needs research notes (refresh research)"
+        raise ToolError(msg)
+
+    parts = store.query(
+        "SELECT part, round(score, 2) AS score, weight, reason FROM score_parts WHERE slug = ? "
+        "ORDER BY weight DESC",
+        [slug],
+    )
+    history = store.query("SELECT * FROM own_valuation WHERE slug = ? ORDER BY metric", [slug])
+    industry = store.query("SELECT * FROM peer_valuation WHERE slug = ?", [slug])
+
+    return {
+        **_cleaned(found[0]),
+        "parts": [_cleaned(row) for row in parts],
+        "own_history": [_cleaned(row) for row in history],
+        "industry": _cleaned(industry[0]) if industry else None,
+        "peers": _peers_of(store, slug),
+    }
+
+
+def _peers_of(store: Store, slug: str) -> list[Row]:
+    """List the peers of a company's industry: those in the comparison first, cheapest first."""
+    rows = store.query(
+        """
+        SELECT p.name, p.symbol, p.excluded, p.metric, p.peer_data, p.value, p.reported,
+               p.ttm, p.rep_period_end, p.rep_source_url, p.market_cap_eur,
+               p.change_52w_pct
+        FROM peer_multiples AS p
+        JOIN raw_industry_members AS m ON m.industry = p.industry
+        WHERE m.slug = ? ORDER BY p.excluded IS NOT NULL, p.value NULLS LAST, p.name
+        """,
+        [slug],
+    )
+    return [_cleaned(row) for row in rows]
 
 
 def industries_of(store: Store) -> list[Row]:
@@ -382,8 +439,10 @@ def thesis_of(store: Store, slug: str, today: date) -> Row:
         "WHERE slug = ? AND date >= ? ORDER BY date, kind",
         [slug, today],
     )
+    verdict = store.query("SELECT score, verdict, action FROM scores WHERE slug = ?", [slug])
     return {
         **_cleaned(summary),
+        "score": _cleaned(verdict[0]) if verdict else None,
         "position": position_row(store, slug),
         "checks": [_cleaned(row) for row in checks],
         "reviews": [_cleaned(row) for row in reviews],
@@ -636,10 +695,9 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         its last review) and position (from our trades: holding_strengthened, holding_weakened
         or holding_mixed when a review moved the thesis of a company we held, holding_check_*
         when one of its checks failed or only partly passed, holding_down and holding_up for a
-        holding 15% below or 30% above its cost, and buy_candidate, a standing row for a
-        company we do not hold whose thesis strengthened and that sits low in its 52-week
-        range or is cheaper than the watchlist's median on EV/EBITDA or FCF yield: a prompt to
-        look closer, not a recommendation). url links the filing, announcement or source.
+        holding 15% below or 30% above its cost) and score (the decision score's verdict, buy
+        or sell, as a standing row; see `scores`). url links the filing, announcement or
+        source.
         held is true on every row of a company we hold shares of, and those rows come first;
         held=true lists only them ("anything I should act on?"), held=false the rest.
         Each row has a kind, a one-line title and the value behind it. standing true means a
@@ -680,6 +738,36 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         """
         today = datetime.now(UTC).date()
         return read(lambda store: thesis_of(store, slug, today))
+
+    @server.tool(annotations=_READ)
+    def scores() -> list[dict[str, object]]:
+        """Rank every company by its decision score: consider buying, holding or selling.
+
+        Start here for "what should I buy or sell?". score runs from 0 to 100 with 50
+        neutral; verdict is buy from 65, sell up to 35, hold between. action says it in words,
+        for a company the owner holds and for one they do not. It weighs five parts, each a
+        fair comparison: our thesis (30%), today's multiple against the company's own history
+        (25%), against its industry's peers (20%), the industry's long-term trend (15%) and
+        its hype cycle (10%, peak hype counts against). A weakened thesis never scores buy.
+        coverage_pct says how much of the weight had data; a verdict needs the thesis and one
+        valuation part. reasons are the two parts that move the score most. It is a screen
+        on our research and filed figures, not a finished valuation; for the full picture of
+        one company: `score`.
+        """
+        return read(scores_of)
+
+    @server.tool(annotations=_READ)
+    def score(slug: str) -> dict[str, object]:
+        """One company's decision score in full: each part with its reason and the data.
+
+        parts: thesis, history, peers, long_term and hype, each from -2 (against buying) to
+        +2 (for) with its weight and reason. own_history: today's multiples against the
+        company's monthly history (percentile 10 = cheaper than in nine months of ten).
+        industry: its multiple against the peer median or the aggregated industry average.
+        peers: each peer's multiple from its report and on trailing figures (excluded ones
+        say why).
+        """
+        return read(lambda store: score_of(store, slug))
 
     @server.tool(annotations=_READ)
     def industries() -> list[dict[str, object]]:

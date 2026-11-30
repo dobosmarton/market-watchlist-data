@@ -8,12 +8,15 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+import yaml
 from pydantic import SecretStr
 
 from wl.config import Company, Listing, Sources, Watchlist
 from wl.marts import build_marts
 from wl.models import Fact, FxRate, PriceBar
 from wl.settings import Settings
+from wl.sources.industries import parse_industry
+from wl.sources.research import parse_note
 from wl.store import Store
 
 if TYPE_CHECKING:
@@ -25,7 +28,13 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     import sqlmesh  # noqa: F401  # pyright: ignore[reportUnusedImport]
 
+ROOT = Path(__file__).parents[1]
 FIXTURES = Path(__file__).parent / "fixtures"
+# the first half of ACME's fiscal 2025 and 2024, as its 10-Qs report them
+H1_2025 = (date(2025, 1, 1), date(2025, 6, 30))
+H1_2024 = (date(2024, 1, 1), date(2024, 6, 30))
+
+type Fields = dict[str, object]
 
 
 def fixture_bytes(name: str) -> bytes:
@@ -128,6 +137,40 @@ def us_fact(tag: str, value: float, *, start: date | None, end: date, unit: str 
     )  # fmt: skip
 
 
+def manual_fact(concept: str, value: float, *, flow: bool = True) -> Fact:
+    """Build a typed figure for ACME's fiscal 2024, as ``financials/acme.yaml`` gives it."""
+    fact = us_fact(concept, value, start=date(2024, 1, 1) if flow else None, end=date(2024, 12, 31))
+    return fact.model_copy(update={"taxonomy": "manual", "source": "manual", "form": "manual"})
+
+
+def quarterly_fact(
+    tag: str, value: float, *, start: date | None, end: date, unit: str = "USD"
+) -> Fact:
+    """Build a fact as ACME's half-year 10-Q, filed in August 2025, reports it."""
+    fact = us_fact(tag, value, start=start, end=end, unit=unit)
+    return fact.model_copy(update={"form": "10-Q", "filed": date(2025, 8, 1)})
+
+
+def half_year(*, without_prior: str | None = None) -> list[Fact]:
+    """ACME's 2025 half-year 10-Q: year to date, last year's comparatives, the balance sheet."""
+    facts = [
+        quarterly_fact("Revenues", 1.2e9, start=H1_2025[0], end=H1_2025[1]),
+        quarterly_fact("Revenues", 0.9e9, start=H1_2024[0], end=H1_2024[1]),
+        quarterly_fact("NetIncomeLoss", 8e7, start=H1_2025[0], end=H1_2025[1]),
+        quarterly_fact("NetIncomeLoss", 4e7, start=H1_2024[0], end=H1_2024[1]),
+        quarterly_fact("CashAndCashEquivalentsAtCarryingValue", 6e8, start=None, end=H1_2025[1]),
+        quarterly_fact(
+            "WeightedAverageNumberOfDilutedSharesOutstanding", 1.1e8,
+            start=date(2025, 4, 1), end=H1_2025[1], unit="shares",
+        ),
+        # the prior year-end balance sheet repeated in the 10-Q must not replace the 10-K's
+        quarterly_fact(
+            "CashAndCashEquivalentsAtCarryingValue", 9e8, start=None, end=date(2024, 12, 31)
+        ),
+    ]  # fmt: skip
+    return [f for f in facts if not (f.tag == without_prior and f.period_end == H1_2024[1])]
+
+
 def fiscal_year(
     year: int, *, ebitda: float, shares: float, net_income: float = 100e6
 ) -> list[Fact]:
@@ -176,6 +219,24 @@ def acme_prior_year() -> list[Fact]:
         us_fact("OperatingIncomeLoss", 400_000_000, start=y0, end=y1),
         us_fact("NetIncomeLoss", 50_000_000, start=y0, end=y1),
     ]
+
+
+def with_notes(store: Store, view: str = "weakened") -> None:
+    """Load ACME's example notes (one check passed) with the view moved to `view`."""
+    example = parse_note("acme", ROOT / "research.example" / "acme.yaml")
+    moved = example.reviews[1].model_copy(update={"change": view})
+    store.replace_research("acme", [example.model_copy(update={"reviews": (moved,)})])
+
+
+def with_industry(store: Store, tmp_path: Path, **fields: object) -> None:
+    """Place ACME in an industry with three peers on EV/EBITDA, and the readings given."""
+    content: Fields = {
+        "name": "Widgets", "region": "Global", "metric": "ev_ebitda", "companies": ["acme"],
+        "peers": [{"name": n, "yahoo": n} for n in ("A", "B", "C")], **fields,
+    }  # fmt: skip
+    path = tmp_path / "widgets.yaml"
+    path.write_text(yaml.safe_dump(content), encoding="utf-8")
+    store.replace_industries([parse_industry(path)])
 
 
 @pytest.fixture

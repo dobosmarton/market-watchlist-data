@@ -128,17 +128,35 @@ Claude reads them through `positions` and `trades`. In `signals`, every row of a
 hold is marked `held` and comes first, and the `position` category adds what a holding has to
 decide on (see [signals](#ask-claude-about-your-watchlist)).
 
-### Valuation against its own past and its peers
+### The decision score
 
-A multiple says more against something that belongs to the company: its own past
-(`own_valuation`) and the listed peers of its narrow industry (`peer_valuation`).
+Each company gets a score from 0 to 100 (50 is neutral) that says whether to consider buying,
+holding or selling it. It is built only from comparisons that mean something for that
+company, never from the watchlist's own average:
+
+| Part | Weight | Compares |
+|---|---|---|
+| Thesis | 30% | your view in the research notes, and the checks passed and failed |
+| Own history | 25% | today's multiple against the company's own month-ends over up to ten years |
+| Peers | 20% | the same multiple against the median of its narrow industry's peers |
+| Long-term trend | 15% | the industry's structural outlook over five to ten years |
+| Hype cycle | 10% | the market's mood around the industry; peak hype counts against |
+
+Each part scores from -2 to +2 with its reason in words; the score is 50 + 25 times their
+weighted average. A part without data is left out and its weight shared by the rest
+(`coverage_pct` says how much was present). From 65 the verdict is buy, up to 35 sell, hold
+between; a weakened thesis never scores buy, and without the thesis and one valuation part
+there is no verdict. The weights and thresholds sit at the top of
+`transform/models/score_parts.sql` and `scores.sql`.
+
+What feeds it:
 
 - **Own history**: `wl refresh history` fetches ten years of monthly closes and ECB rates;
   `valuation_history` values each month-end on the annual report that was out by then.
-  `own_valuation` ranks today's value against them, which takes several fiscal years of
-  figures (type missing years into `financials/<slug>.yaml`). A cyclical industry is
-  compared on enterprise value over the average EBITDA of up to five years, so a peak year
-  does not look cheap.
+  A company needs three years of month-ends (and so several fiscal years of figures; type
+  missing years into `financials/<slug>.yaml`). A cyclical industry is compared on
+  enterprise value over the average EBITDA of up to five years, so a peak year does not
+  look cheap.
 - **Industries** live in `industries/<key>.yaml` (gitignored); `industries.example/`
   explains each field. A file names the watchlist companies in a narrow industry, the
   multiple it is valued on (EV/EBITDA, P/E for banks, EV/Sales for loss-makers), five to
@@ -156,11 +174,13 @@ A multiple says more against something that belongs to the company: its own past
   or on its trailing filings when no annual report gives today's share count, as after a
   spin-off. Until then the comparison on trailing figures counts only where the company's
   trailing multiple is within 25% of its own report (`peer_valuation.trusted`). With too few
-  usable peers the aggregated industry average stands in (`basis` is `broad`).
+  usable peers the aggregated industry average stands in at half strength.
 - **Aggregated industry averages**: `wl refresh benchmarks` downloads the regional
   industry tables of Aswath Damodaran (NYU Stern), shown beside the peer median. They are
   updated each January. Credit: Aswath Damodaran, Stern School of Business, New York
   University (pages.stern.nyu.edu/~adamodar).
+
+It is a screen on your research and filed figures, not a finished valuation.
 
 ## Outputs
 
@@ -186,6 +206,8 @@ like "which companies have net cash and trade below 10× EV/EBITDA?".
 | `signals` | what deserves attention: price, fundamental, insider and filing events and conditions per company, results dates ahead, and research notes due a review |
 | `research` | your view of each company from `research/<slug>.yaml`: since when, the last review, open checks, last and next results days |
 | `thesis` | one company's thesis in full: the checks, the reviews newest first and the dates ahead |
+| `scores` | every company ranked by its decision score, with the verdict (buy, hold, sell) and the main reasons |
+| `score` | one company's score in full: each part and its reason, its own valuation history, its peers |
 | `industries` | the narrow industries, with the long-term trend and the hype reading and their evidence |
 | `positions` | what you hold, from `trades.yaml`: shares, average cost, value and gain per position in its currency and in EUR, your view of it, and the total |
 | `trades` | your trades, oldest first, with the position and cost each leaves and what each sell realised |
@@ -236,10 +258,9 @@ thing worth a look, computed from the stored data whenever the marts build.
   its thesis while you held it (`holding_weakened`, `holding_mixed`, `holding_strengthened`),
   a check that failed or only partly passed (`holding_check_failed`, `holding_check_partly`),
   and `holding_down` or `holding_up`, standing rows for a holding 15% below or 30% above its
-  cost. For a company you do not hold: `buy_candidate`, a standing row when its thesis
-  strengthened and it sits in the lower 40% of its 52-week range, or is cheaper than the
-  watchlist's median on EV/EBITDA or FCF yield. It is a prompt to look closer, not a
-  recommendation.
+  cost;
+- score: the decision score's verdict (see [The decision score](#the-decision-score)), `buy`
+  or `sell` as a standing row; `held` tells "consider adding" from "consider buying".
 
 Every row also says whether you hold the company (`held`); those rows come first, and
 `signals(held=true)` lists only them.

@@ -39,11 +39,14 @@
   for the past and for today alike, so today's value differs from `valuation` (TTM where
   10-Qs exist). Yahoo's monthly closes are on today's share basis; `marts.share_basis` brings
   older filed share counts onto it. `Job.HISTORY` replaces a company's closes and splits whole.
-- Industry files (`industries/<key>.yaml`, gitignored; `industries.example/` is loaded by a
-  test) keep the long-term trend and the hype reading apart. Every multiple of a listed share
-  is worked out in `marts.listing_multiples` and nowhere else: over a source's raw trailing
-  amounts (`raw_listing_figures`, which keeps no ready-made ratios) or over figures typed in
-  from a peer's report. An industry never mixes the two bases (`marts.peer_multiples`).
+- The decision score (`marts.score_parts`, `marts.scores`) only compares a company with its
+  own history, its own industry's peers or our readings of that industry; never add a part
+  that compares it with the watchlist's other companies. Industry files
+  (`industries/<key>.yaml`, gitignored; `industries.example/` is loaded by a test) keep the
+  long-term trend and the hype reading apart. Every multiple of a listed share is worked out
+  in `marts.listing_multiples` and nowhere else: over a source's raw trailing amounts
+  (`raw_listing_figures`, which keeps no ready-made ratios) or over figures typed in from a
+  peer's report. An industry never mixes the two bases (`marts.peer_multiples`).
 - SQLMesh rewrites `concat_ws` so that one NULL part empties the whole string; build such
   text with `CASE ... ELSE '' END` parts instead.
 - `make_client` sends `sec_user_agent` (a name and email) to SEC hosts only; every other host

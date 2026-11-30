@@ -18,7 +18,7 @@ from wl.mcp_server import (
     thesis_of,
     trades_of,
 )
-from wl.models import CalendarEvent, FxRate, PriceBar, Trade
+from wl.models import CalendarEvent, FxRate, Trade
 from wl.pipeline import TradesJob
 from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.sources.research import parse_note
@@ -304,33 +304,6 @@ def test_a_holding_far_from_its_cost_is_a_standing_signal(
     (row,) = found
     assert (row["kind"], row["date"], row["standing"]) == (kind, date(2026, 10, 27), True)
     assert str(row["title"]).startswith(title)
-
-
-def test_a_strengthened_company_we_do_not_hold_can_be_a_buy_candidate(
-    loaded: Store, watchlist: Watchlist
-) -> None:
-    note = parse_note("acme", ROOT / "research.example" / "acme.yaml")
-    stronger = note.reviews[1].model_copy(update={"change": "strengthened"})
-    loaded.replace_research("acme", [note.model_copy(update={"reviews": (stronger,)})])
-    assert position_kinds(loaded) == []  # half-way up its range, and alone in the watchlist
-    loaded.upsert_prices([
-        PriceBar(slug="acme", date=date(2026, 10, 28), open=None, high=43.0, low=42.0, close=42.0,
-                 volume=None, ccy="USD", source="twelvedata")
-    ])  # fmt: skip
-    (row,) = loaded.query("SELECT * FROM signals WHERE category = 'position'")
-    assert (row["kind"], row["standing"], row["value"], row["held"]) == (
-        "buy_candidate",
-        True,
-        1.0,
-        False,
-    )
-    assert row["title"] == (
-        "Not held, thesis strengthened, and at 10% of its 52-week range. "
-        "A prompt to look closer; the valuation is still open."
-    )
-    hold(loaded, watchlist, entry("a", "2026-10-28", "buy", 1, 42))
-    # held now: no longer a candidate, and the review that strengthened it concerns a holding
-    assert position_kinds(loaded) == [("holding_strengthened", date(2026, 11, 7), False)]
 
 
 # ---------------------------------------------------------------- tools
