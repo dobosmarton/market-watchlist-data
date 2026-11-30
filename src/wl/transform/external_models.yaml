@@ -120,6 +120,83 @@
     ratio: DOUBLE
     source: VARCHAR
     fetched_at: TIMESTAMP
+- name: main.raw_industries
+  columns:
+    key: VARCHAR
+    name: VARCHAR
+    region: VARCHAR
+    cyclical: BOOLEAN
+    metric: VARCHAR
+    benchmark_industry: VARCHAR
+    benchmark_region: VARCHAR
+    long_term_level: VARCHAR
+    long_term_summary: VARCHAR
+    long_term_reviewed: DATE
+    hype_level: VARCHAR
+    hype_summary: VARCHAR
+    hype_reviewed: DATE
+    fetched_at: TIMESTAMP
+- name: main.raw_industry_members
+  columns:
+    industry: VARCHAR
+    slug: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.raw_peers
+  columns:
+    industry: VARCHAR
+    symbol: VARCHAR
+    name: VARCHAR
+    excluded: VARCHAR
+    value: DOUBLE
+    value_source_url: VARCHAR
+    value_as_of: DATE
+    rep_period_end: DATE
+    rep_ccy: VARCHAR
+    rep_revenue: DOUBLE
+    rep_ebitda: DOUBLE
+    rep_net_income: DOUBLE
+    rep_cash: DOUBLE
+    rep_debt: DOUBLE
+    rep_associates: DOUBLE
+    rep_source_url: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.raw_industry_evidence
+  columns:
+    industry: VARCHAR
+    kind: VARCHAR
+    seq: INTEGER
+    claim: VARCHAR
+    date: DATE
+    source_url: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.raw_listing_figures
+  columns:
+    symbol: VARCHAR
+    slug: VARCHAR
+    name: VARCHAR
+    as_of: DATE
+    ccy: VARCHAR
+    fin_ccy: VARCHAR
+    market_cap: DOUBLE
+    ebitda: DOUBLE
+    debt: DOUBLE
+    cash: DOUBLE
+    net_income: DOUBLE
+    revenue: DOUBLE
+    change_52w: DOUBLE
+    source: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.raw_industry_benchmarks
+  columns:
+    source: VARCHAR
+    region: VARCHAR
+    industry: VARCHAR
+    as_of: DATE
+    firms: INTEGER
+    ev_ebitda: DOUBLE
+    pe: DOUBLE
+    ev_sales: DOUBLE
+    fetched_at: TIMESTAMP
 - name: main.raw_trades
   columns:
     id: VARCHAR

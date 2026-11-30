@@ -1,0 +1,63 @@
+# An industry file: a narrow industry, the watchlist companies in it, the peers they are
+# compared with, and two readings of the industry that are kept apart on purpose.
+# Copy to industries/<key>.yaml (gitignored); the file name is the industry's key.
+#   mkdir -p industries && cp industries.example/widgets-eu.yaml industries/<key>.yaml
+#
+# Peers follow comparable-company practice: the same business model and end market, the
+# same region unless the market is global, a similar size; five to eight of them, so at
+# least three have figures. The comparison uses their median.
+name: European widget makers
+region: Europe                 # where the companies compete: Global, Europe, North America ...
+cyclical: false                # true: earnings swing with a cycle (shipping, steel), so the
+                               # company's own history uses the cycle-adjusted multiple
+metric: ev_ebitda              # ev_ebitda | pe (banks, insurers) | ev_sales (loss-makers)
+companies: [euro-co]           # watchlist slugs; a company belongs to one industry at most
+benchmark:                     # the broad industry average shown beside the peers
+  industry: Machinery          # a row of Damodaran's industry tables (NYU Stern)
+  region: Europe               # US | Europe | Japan | Global | Emerging | Rest | China | India
+peers:
+  - name: Widget AG
+    yahoo: WID.DE              # its Yahoo symbol: the app fetches its figures from there
+  - name: Gadget plc
+    yahoo: GAD.L
+    reported:                  # optional: figures from its latest annual report. Once three
+      period_end: 2025-12-31   # peers have them, the industry is compared on reported
+      ccy: GBP                 # figures (the company on its own report too) instead of
+      unit: millions           # Yahoo's, whose EBITDA follows other definitions for some
+      revenue: 1250            # companies. The multiple uses today's market cap.
+      ebitda: 210              # operating profit + depreciation and amortisation
+      net_income: 95           # attributable to the parent's shareholders
+      cash: 120
+      debt: 380                # borrowings, without lease liabilities
+      associates: 40           # optional: equity-accounted investments at book value; they
+                               # come off the enterprise value (type them when large)
+      source_url: https://example.com/gadget-annual-report-2025
+  - name: Sprocket SA
+    yahoo: SPR.PA
+    value: 9.5                 # optional: the multiple typed in from a source, replacing
+    value_source_url: https://example.com/sprocket-annual-report-2025   # Yahoo's figure
+    value_as_of: 2026-03-31
+  - name: Cog Oyj
+    yahoo: COG.HE
+    exclude: Takeover pending; its price follows the offer, not its business
+
+# The structural trend over five to ten years: demand, supply, regulation, technology.
+long_term:
+  level: tailwind              # strong_headwind | headwind | neutral | tailwind | strong_tailwind
+  summary: Automation of small factories keeps widget demand growing faster than output.
+  reviewed: 2026-11-28
+  evidence:
+    - claim: The industry body expects widget demand to grow about 4% a year to 2032.
+      date: 2026-09-15
+      source_url: https://example.com/widget-outlook-2032
+
+# The market's mood over the last months, kept apart from the trend above: how much
+# enthusiasm is already in the prices.
+hype:
+  level: none                  # none | building | peak | deflating | washed_out
+  summary: No unusual attention; peer valuations sit near their ten-year middle.
+  reviewed: 2026-11-28
+  evidence:
+    - claim: The peer group's shares rose 6% over 12 months, in line with the market.
+      date: 2026-11-28
+      source_url: https://example.com/peer-prices

@@ -128,14 +128,39 @@ Claude reads them through `positions` and `trades`. In `signals`, every row of a
 hold is marked `held` and comes first, and the `position` category adds what a holding has to
 decide on (see [signals](#ask-claude-about-your-watchlist)).
 
-### Multiples over time
+### Valuation against its own past and its peers
 
-`wl refresh history` fetches ten years of monthly closes and ECB rates; `valuation_history`
-values each month-end on the annual report that was out by then, and `own_valuation` ranks
-today's value against that past (a percentile of 10 is cheaper than in nine months of ten).
-It takes several fiscal years of figures (type missing years into `financials/<slug>.yaml`).
-`ev_ebitda_cycle` divides by the average EBITDA of up to five years, so a peak year does not
-look cheap.
+A multiple says more against something that belongs to the company: its own past
+(`own_valuation`) and the listed peers of its narrow industry (`peer_valuation`).
+
+- **Own history**: `wl refresh history` fetches ten years of monthly closes and ECB rates;
+  `valuation_history` values each month-end on the annual report that was out by then.
+  `own_valuation` ranks today's value against them, which takes several fiscal years of
+  figures (type missing years into `financials/<slug>.yaml`). A cyclical industry is
+  compared on enterprise value over the average EBITDA of up to five years, so a peak year
+  does not look cheap.
+- **Industries** live in `industries/<key>.yaml` (gitignored); `industries.example/`
+  explains each field. A file names the watchlist companies in a narrow industry, the
+  multiple it is valued on (EV/EBITDA, P/E for banks, EV/Sales for loss-makers), five to
+  eight listed peers by Yahoo symbol, and two readings kept apart: the long-term trend and
+  the hype cycle, each with dated, sourced evidence.
+- **Peers**: `wl refresh peers` fetches Yahoo's raw amounts (market cap, EBITDA, debt,
+  cash, profit, revenue) for every peer and watchlist company into `raw_listing_figures`
+  (with a `source` column, so another provider can fill it too). Every multiple is worked
+  out in one view, `listing_multiples`, with ECB rates: Yahoo's own ratios are wrong for a
+  stock quoted in one currency that reports in another. Yahoo's EBITDA also follows other
+  definitions for some companies, so a peer can carry a `reported:` block of figures from
+  its annual report. Once three peers in an industry have one, the industry is compared on
+  reported figures (today's market cap over the reported year; equity-accounted stakes,
+  when typed, come off the enterprise value), the company on its own latest annual report,
+  or on its trailing filings when no annual report gives today's share count, as after a
+  spin-off. Until then the comparison on trailing figures counts only where the company's
+  trailing multiple is within 25% of its own report (`peer_valuation.trusted`). With too few
+  usable peers the aggregated industry average stands in (`basis` is `broad`).
+- **Aggregated industry averages**: `wl refresh benchmarks` downloads the regional
+  industry tables of Aswath Damodaran (NYU Stern), shown beside the peer median. They are
+  updated each January. Credit: Aswath Damodaran, Stern School of Business, New York
+  University (pages.stern.nyu.edu/~adamodar).
 
 ## Outputs
 
@@ -161,6 +186,7 @@ like "which companies have net cash and trade below 10× EV/EBITDA?".
 | `signals` | what deserves attention: price, fundamental, insider and filing events and conditions per company, results dates ahead, and research notes due a review |
 | `research` | your view of each company from `research/<slug>.yaml`: since when, the last review, open checks, last and next results days |
 | `thesis` | one company's thesis in full: the checks, the reviews newest first and the dates ahead |
+| `industries` | the narrow industries, with the long-term trend and the hype reading and their evidence |
 | `positions` | what you hold, from `trades.yaml`: shares, average cost, value and gain per position in its currency and in EUR, your view of it, and the total |
 | `trades` | your trades, oldest first, with the position and cost each leaves and what each sell realised |
 | `add_trade`, `remove_trade` | record a buy or sell you report in `trades.yaml`, or take one back |
@@ -284,7 +310,7 @@ on a Mac and on a VPS.
 
 | Command | What it does |
 |---|---|
-| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders\|calendar\|research\|trades\|history]` | fetch data (`research` reloads your notes, `trades` your trades, `history` ten years of monthly closes), then rebuild the marts |
+| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders\|calendar\|research\|trades\|history\|industries\|peers\|benchmarks]` | fetch data (`research`, `trades` and `industries` reload your files, `history` ten years of monthly closes, `peers` Yahoo's figures for the peers, `benchmarks` the aggregated industry averages), then rebuild the marts |
 | `wl export` | write the dashboard JSON files |
 | `wl mcp` | serve the data to Claude over MCP (stdio) |
 | `wl gaps` | concepts missing from each company's latest fiscal year, and years out of date |
@@ -308,6 +334,8 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | `WL_TRADES_PATH` | `trades.yaml` | your own buys and sells |
 | `WL_PRICE_HISTORY_DAYS` | `400` | days of price and FX history fetched on each refresh |
 | `WL_VALUATION_HISTORY_YEARS` | `10` | years of monthly closes and FX rates behind the multiples' own history |
+| `WL_INDUSTRIES_DIR` | `industries` | industry files, one `<key>.yaml` per narrow industry |
+| `WL_BENCHMARK_REFRESH_DAYS` | `30` | a region's aggregated industry averages are fetched again after this many days |
 | `WL_FILINGS_HISTORY_DAYS` | `365` | days of SEC filings and Form 4s fetched |
 | `WL_HTTP_TIMEOUT_S` | `30` | |
 
@@ -327,6 +355,9 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | European prices | Yahoo via yfinance (`yahoo` extra) | any exchange Yahoo covers | none; unofficial, personal use |
 | Results and dividend dates | Yahoo's calendar via yfinance (`yahoo` extra) | any company with a Yahoo symbol; estimates | none; unofficial, personal use |
 | Monthly closes and splits | Yahoo via yfinance (`yahoo` extra) | any company with a Yahoo symbol, ten years back | none; unofficial, personal use |
+| Peer figures | Yahoo via yfinance (`yahoo` extra): raw amounts only | any listed company with a Yahoo symbol | none; unofficial, personal use |
+| Industry averages | Aswath Damodaran, NYU Stern: regional industry tables (`benchmarks` extra) | about 95 industries in 8 regions, yearly | none; credit requested |
+| Industries | `industries/<key>.yaml`, written by you | the industries you define | none |
 | Research notes | `research/<slug>.yaml`, written by you | any company you keep notes on | none |
 | Trades | `trades.yaml`, written by you or by Claude's `add_trade` | companies on the watchlist | none |
 | Euronext prices | live.euronext.com price history download | Amsterdam, Brussels, Dublin, Lisbon, Milan, Oslo, Paris (needs the ISIN) | none |
@@ -344,6 +375,7 @@ watchlist.example.yaml  example companies; copy to watchlist.yaml (gitignored) a
 financials.example/     a hand-entered financials file; copies go in financials/ (gitignored)
 research.example/       a research notes file; copies go in research/ (gitignored)
 trades.example.yaml     example trades; copy to trades.yaml (gitignored) and list your own
+industries.example/     an industry file; copies go in industries/ (gitignored)
 src/wl/
   config.py             typed watchlist model (Pydantic)
   settings.py           WL_* environment settings

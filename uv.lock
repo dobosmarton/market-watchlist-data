@@ -2240,6 +2240,15 @@ wheels = [
 ]
 
 [[package]]
+name = "types-xlrd"
+version = "2.0.0.20261122"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/50/06/cfd3d3422d553e4ccad8955e6aa8072fd1c6c0807f96665252d3efb2ee9d/types_xlrd-2.0.0.20261122.tar.gz", hash = "sha256:0f6549c257ad5045d7fcbd7c864c24b628e5dfa4e2a5c4aa0ddc832857aa0dde", size = 14211, upload-time = "2026-11-22T08:57:33.327Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/50/95/e434674131d10e70dde8ee5adb3786ce4eac97dc671d166056c5f9007754/types_xlrd-2.0.0.20261122-py3-none-any.whl", hash = "sha256:17967e851c4bc22a167dbc95d19525b2e5c1908e87c9252190aa45170160fdc4", size = 16970, upload-time = "2026-11-22T08:57:32.379Z" },
+]
+
+[[package]]
 name = "typing-extensions"
 version = "4.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2323,6 +2332,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+benchmarks = [
+    { name = "xlrd" },
+]
 yahoo = [
     { name = "yfinance" },
 ]
@@ -2338,6 +2350,7 @@ dev = [
     { name = "ruff" },
     { name = "ty" },
     { name = "types-pyyaml" },
+    { name = "types-xlrd" },
 ]
 
 [package.metadata]
@@ -2354,9 +2367,10 @@ requires-dist = [
     { name = "tenacity", specifier = ">=9.0" },
     { name = "truststore", specifier = ">=0.10" },
     { name = "typer", specifier = ">=0.15" },
+    { name = "xlrd", marker = "extra == 'benchmarks'", specifier = ">=2.0" },
     { name = "yfinance", marker = "extra == 'yahoo'", specifier = ">=0.2.50" },
 ]
-provides-extras = ["yahoo"]
+provides-extras = ["yahoo", "benchmarks"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2369,6 +2383,7 @@ dev = [
     { name = "ruff", specifier = ">=0.11" },
     { name = "ty", specifier = ">=0.0.30" },
     { name = "types-pyyaml", specifier = ">=6.0" },
+    { name = "types-xlrd", specifier = ">=2.0.0.20261122" },
 ]
 
 [[package]]
@@ -2523,6 +2538,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/bf/60/bc7a980fc78837d6ef8f5940cca4cadc433364503a4c4d42e2a7a0de3231/widgetsnbextension-4.0.16.tar.gz", hash = "sha256:adeea0ae78f0856ee4945f413299801b82a0a01416303301f39a704282a37b73", size = 1111094, upload-time = "2026-08-18T08:52:55.859Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/34/95/40e17e20046b7bc820d29d09ae84ec157ec8dd6e6f6cd722626292c31b2e/widgetsnbextension-4.0.16-py3-none-any.whl", hash = "sha256:a31a8774885b96fe825462f5d6496166f0c7cae111195b6465c801d230eb5a4e", size = 2225148, upload-time = "2026-08-18T08:52:53.736Z" },
+]
+
+[[package]]
+name = "xlrd"
+version = "2.0.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/07/5a/377161c2d3538d1990d7af382c79f3b2372e880b65de21b01b1a2b78691e/xlrd-2.0.2.tar.gz", hash = "sha256:08b5e25de58f21ce71dc7db3b3b8106c1fa776f3024c54e45b45b374e89234c9", size = 100167, upload-time = "2025-06-14T08:46:39.039Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1a/62/c8d562e7766786ba6587d09c5a8ba9f718ed3fa8af7f4553e8f91c36f302/xlrd-2.0.2-py2.py3-none-any.whl", hash = "sha256:ea762c3d29f4cca48d82df517b6d89fbce4db3107f9d78713e48cd321d5c9aa9", size = 96555, upload-time = "2025-06-14T08:46:37.766Z" },
 ]
 
 [[package]]

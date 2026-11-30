@@ -37,6 +37,9 @@ class What(StrEnum):
     RESEARCH = Job.RESEARCH.value
     TRADES = Job.TRADES.value
     HISTORY = Job.HISTORY.value
+    INDUSTRIES = Job.INDUSTRIES.value
+    PEERS = Job.PEERS.value
+    BENCHMARKS = Job.BENCHMARKS.value
 
 
 @app.callback()

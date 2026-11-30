@@ -1,0 +1,75 @@
+MODEL (
+    name marts.listing_multiples,
+    kind VIEW
+);
+
+-- Every valuation multiple of a listed share, a watchlist company or an industry peer, is
+-- worked out here and only here: one row per share, basis and metric (ev_ebitda, pe,
+-- ev_sales). The basis says whose figures it divides by:
+--   ttm       a data source's raw trailing twelve-month amounts (raw_listing_figures; its
+--             ready-made ratios are never used, since they can mix the listing's and the
+--             accounts' currency)
+--   reported  the amounts typed in from a peer's latest annual report (raw_peers.rep_*),
+--             one set per industry file that lists the peer (industry is set for these only)
+-- Both are priced at today's market cap (raw_listing_figures), converted into the figures'
+-- currency at the latest ECB rates; a listing that trades in that currency needs no rate (the
+-- ECB publishes none for some, such as TWD). The enterprise value adds debt, takes off cash
+-- and equity-accounted stakes, whose profit EBITDA leaves out. A multiple on a loss or a
+-- negative EBITDA is empty.
+WITH metrics AS (
+    SELECT * FROM (VALUES ('ev_ebitda'), ('pe'), ('ev_sales')) AS t(metric)
+),
+
+rate AS (
+    SELECT quote, eur_rate FROM marts.fx_latest
+),
+
+figures AS (
+    SELECT
+        symbol, CAST(NULL AS VARCHAR) AS industry, 'ttm' AS basis, source,
+        fin_ccy AS ccy, revenue, ebitda, net_income, cash, debt,
+        CAST(NULL AS DOUBLE) AS associates
+    FROM main.raw_listing_figures
+
+    UNION ALL
+
+    SELECT
+        symbol, industry, 'reported', 'report',
+        rep_ccy, rep_revenue, rep_ebitda, rep_net_income, rep_cash, rep_debt,
+        rep_associates
+    FROM main.raw_peers
+    WHERE rep_period_end IS NOT NULL
+),
+
+-- today's market cap in the figures' currency
+priced AS (
+    SELECT
+        f.*,
+        l.slug,
+        CASE
+            WHEN l.ccy = f.ccy THEN l.market_cap
+            ELSE l.market_cap * fig.eur_rate / quoted.eur_rate
+        END AS market_cap
+    FROM figures AS f
+    JOIN main.raw_listing_figures AS l USING (symbol)
+    LEFT JOIN rate AS quoted ON quoted.quote = l.ccy
+    LEFT JOIN rate AS fig ON fig.quote = f.ccy
+),
+
+valued AS (
+    SELECT
+        *,
+        market_cap + coalesce(debt, 0) - cash - coalesce(associates, 0) AS enterprise_value
+    FROM priced
+)
+
+SELECT
+    v.symbol, v.slug, v.industry, v.basis, v.source, v.ccy, v.market_cap,
+    v.enterprise_value, m.metric,
+    CASE m.metric
+        WHEN 'ev_ebitda' THEN CASE WHEN v.ebitda > 0 THEN v.enterprise_value / v.ebitda END
+        WHEN 'pe' THEN CASE WHEN v.net_income > 0 THEN v.market_cap / v.net_income END
+        WHEN 'ev_sales' THEN CASE WHEN v.revenue > 0 THEN v.enterprise_value / v.revenue END
+    END AS value
+FROM valued AS v
+CROSS JOIN metrics AS m

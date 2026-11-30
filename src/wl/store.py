@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Self, cast
 
 import duckdb
 
@@ -27,7 +27,10 @@ if TYPE_CHECKING:
         Fact,
         Filing,
         FxRate,
+        IndustryBenchmark,
+        IndustryFile,
         InsiderTrade,
+        ListingFigures,
         PriceBar,
         PriceHistory,
         ResearchNote,
@@ -105,6 +108,44 @@ CREATE TABLE IF NOT EXISTS raw_trades (
     side VARCHAR NOT NULL, shares DOUBLE NOT NULL, price DOUBLE NOT NULL, ccy VARCHAR NOT NULL,
     fee DOUBLE NOT NULL, eur_rate DOUBLE, note VARCHAR, fetched_at TIMESTAMP NOT NULL
 );
+CREATE TABLE IF NOT EXISTS raw_industries (
+    key VARCHAR PRIMARY KEY, name VARCHAR NOT NULL, region VARCHAR NOT NULL,
+    cyclical BOOLEAN NOT NULL, metric VARCHAR NOT NULL,
+    benchmark_industry VARCHAR, benchmark_region VARCHAR,
+    long_term_level VARCHAR, long_term_summary VARCHAR, long_term_reviewed DATE,
+    hype_level VARCHAR, hype_summary VARCHAR, hype_reviewed DATE,
+    fetched_at TIMESTAMP NOT NULL
+);
+CREATE TABLE IF NOT EXISTS raw_industry_members (
+    industry VARCHAR NOT NULL, slug VARCHAR PRIMARY KEY, fetched_at TIMESTAMP NOT NULL
+);
+CREATE TABLE IF NOT EXISTS raw_peers (
+    industry VARCHAR NOT NULL, symbol VARCHAR NOT NULL, name VARCHAR NOT NULL,
+    excluded VARCHAR, value DOUBLE, value_source_url VARCHAR, value_as_of DATE,
+    rep_period_end DATE, rep_ccy VARCHAR, rep_revenue DOUBLE, rep_ebitda DOUBLE,
+    rep_net_income DOUBLE, rep_cash DOUBLE, rep_debt DOUBLE, rep_associates DOUBLE,
+    rep_source_url VARCHAR,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (industry, symbol)
+);
+CREATE TABLE IF NOT EXISTS raw_industry_evidence (
+    industry VARCHAR NOT NULL, kind VARCHAR NOT NULL, seq INTEGER NOT NULL,
+    claim VARCHAR NOT NULL, date DATE NOT NULL, source_url VARCHAR NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (industry, kind, seq)
+);
+CREATE TABLE IF NOT EXISTS raw_listing_figures (
+    symbol VARCHAR PRIMARY KEY, slug VARCHAR, name VARCHAR NOT NULL, as_of DATE NOT NULL,
+    ccy VARCHAR NOT NULL, fin_ccy VARCHAR NOT NULL, market_cap DOUBLE NOT NULL,
+    ebitda DOUBLE, debt DOUBLE, cash DOUBLE, net_income DOUBLE, revenue DOUBLE,
+    change_52w DOUBLE, source VARCHAR NOT NULL, fetched_at TIMESTAMP NOT NULL
+);
+CREATE TABLE IF NOT EXISTS raw_industry_benchmarks (
+    source VARCHAR NOT NULL, region VARCHAR NOT NULL, industry VARCHAR NOT NULL,
+    as_of DATE NOT NULL, firms INTEGER NOT NULL,
+    ev_ebitda DOUBLE, pe DOUBLE, ev_sales DOUBLE, fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (source, region, industry)
+);
 CREATE TABLE IF NOT EXISTS concept_map (
     concept VARCHAR NOT NULL, taxonomy VARCHAR NOT NULL, tag VARCHAR NOT NULL,
     priority INTEGER NOT NULL, kind VARCHAR NOT NULL
@@ -120,9 +161,12 @@ CREATE TABLE IF NOT EXISTS companies (
 # the raw tables that hold one company's rows, all cleared by `delete_company`
 _RESEARCH_TABLES = ("raw_theses", "raw_reviews", "raw_checks")
 _HISTORY_TABLES = ("raw_prices_monthly", "raw_splits")
+_INDUSTRY_TABLES = (
+    "raw_industries", "raw_industry_members", "raw_peers", "raw_industry_evidence",
+)  # fmt: skip
 _COMPANY_TABLES = (
     "raw_prices", "raw_facts", "raw_filings", "raw_insider_trades", "raw_calendar",
-    "raw_trades", *_RESEARCH_TABLES, *_HISTORY_TABLES,
+    "raw_trades", "raw_industry_members", *_RESEARCH_TABLES, *_HISTORY_TABLES,
 )  # fmt: skip
 
 
@@ -232,6 +276,43 @@ class Store:
                 written += self._write("INSERT INTO raw_prices_monthly", history.closes)
                 written += self._write("INSERT INTO raw_splits", history.splits)
             return written
+
+    def replace_industries(self, files: Sequence[IndustryFile]) -> int:
+        """Replace every industry, with its members, peers and evidence, by the files'."""
+        with self._transaction():
+            for table in _INDUSTRY_TABLES:
+                self._con.execute(f"DELETE FROM {table}")  # noqa: S608
+
+            written = self._write("INSERT INTO raw_industries", [f.industry for f in files])
+            for file in files:
+                written += self._write("INSERT INTO raw_industry_members", file.members)
+                written += self._write("INSERT INTO raw_peers", file.peers)
+                written += self._write("INSERT INTO raw_industry_evidence", file.evidence)
+            return written
+
+    def upsert_listing_figures(self, figures: Sequence[ListingFigures]) -> int:
+        return self._write("INSERT OR REPLACE INTO raw_listing_figures", figures)
+
+    def replace_benchmarks(self, region: str, rows: Sequence[IndustryBenchmark]) -> int:
+        """Replace a region's aggregated industry averages (each download is the whole set)."""
+        with self._transaction():
+            self._con.execute("DELETE FROM raw_industry_benchmarks WHERE region = ?", [region])
+            return self._write("INSERT INTO raw_industry_benchmarks", rows)
+
+    def peer_symbols(self) -> list[str]:
+        """Yahoo symbols of the peers that take part in a comparison."""
+        rows = self.query("SELECT DISTINCT symbol FROM raw_peers WHERE excluded IS NULL ORDER BY 1")
+        return [str(row["symbol"]) for row in rows]
+
+    def benchmark_regions(self) -> dict[str, date | None]:
+        """Each region an industry is benchmarked against, with the day it was last fetched."""
+        rows = self.query(
+            "SELECT i.benchmark_region AS region, max(b.fetched_at)::DATE AS fetched "
+            "FROM raw_industries AS i "
+            "LEFT JOIN raw_industry_benchmarks AS b ON b.region = i.benchmark_region "
+            "WHERE i.benchmark_region IS NOT NULL GROUP BY 1 ORDER BY 1"
+        )
+        return {str(row["region"]): cast("date | None", row["fetched"]) for row in rows}
 
     def replace_trades(self, trades: Sequence[Trade]) -> int:
         """Replace the whole ledger with the file's trades."""

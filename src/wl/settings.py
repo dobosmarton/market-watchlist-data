@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     manual_dir: Path = Path("financials")
     research_dir: Path = Path("research")  # our notes per company (research/<slug>.yaml)
     trades_path: Path = Path("trades.yaml")  # our own share trades (see trades.example.yaml)
+    industries_dir: Path = Path("industries")  # industry files (industries/<key>.yaml)
     storage: Literal["duckdb", "ducklake"] = "duckdb"
 
     sec_user_agent: str = Field(
@@ -29,6 +30,7 @@ class Settings(BaseSettings):
     http_timeout_s: float = 30.0
     price_history_days: int = 400
     valuation_history_years: int = 10  # monthly closes and FX rates behind the multiples' history
+    benchmark_refresh_days: int = 30  # the aggregated industry averages change once a year
     filings_history_days: int = 365  # SEC filings and insider trades
 
     @property

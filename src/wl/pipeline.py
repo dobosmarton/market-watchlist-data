@@ -22,7 +22,10 @@ from wl.models import (
     DateRange,
     Fact,
     Filing,
+    IndustryBenchmark,
+    IndustryFile,
     InsiderTrade,
+    ListingFigures,
     PriceBar,
     PriceHistory,
     ResearchNote,
@@ -38,13 +41,16 @@ from wl.signal_sources import (
 )
 from wl.sources import (
     bafin,
+    damodaran,
     edgar,
     fx,
+    industries,
     nasdaq_nordic,
     newsweb,
     price_history,
     research,
     yahoo_calendar,
+    yahoo_figures,
 )
 from wl.sources import trades as trades_source
 from wl.sources.bafin import BafinProvider
@@ -63,6 +69,7 @@ from wl.store import Store
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
+    from datetime import date
 
     from wl.config import Company
     from wl.models import FxRate
@@ -82,13 +89,17 @@ class Job(StrEnum):
     RESEARCH = "research"
     TRADES = "trades"
     HISTORY = "history"
+    INDUSTRIES = "industries"
+    PEERS = "peers"
+    BENCHMARKS = "benchmarks"
 
 
 # What a watchlist change fetches for its company; the other jobs wait for a refresh.
 CORE_JOBS = (Job.FX, Job.PRICES, Job.FINANCIALS)
 # Jobs that read one source for the whole list, whichever companies a refresh was asked for.
-WHOLE_LIST_JOBS = (Job.FX, Job.TRADES)
+WHOLE_LIST_JOBS = (Job.FX, Job.TRADES, Job.INDUSTRIES, Job.PEERS, Job.BENCHMARKS)
 DAYS_PER_YEAR = 365
+RECENT_RATE_DAYS = 10  # enough days back to hold an ECB rate for a currency seen today
 
 
 @dataclass
@@ -151,6 +162,108 @@ class HistoryJob:
             Job.HISTORY, rows=rates.rows + closes.rows, ok=closes.ok, failed=closes.failed,
             skipped=closes.skipped,
         )  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class IndustriesJob:
+    """The industry files, read together: a company belongs to one industry at most."""
+
+    load: Callable[[Watchlist], list[IndustryFile]]
+    write: Callable[[Sequence[IndustryFile]], int]
+
+    def run(self, watchlist: Watchlist) -> RunReport:
+        try:
+            files = self.load(watchlist)
+        except MissingIdentifierError as exc:
+            return RunReport(Job.INDUSTRIES, skipped={Job.INDUSTRIES: str(exc)})
+        except ProviderError as exc:
+            log.warning("refresh.failed", job=Job.INDUSTRIES, error=str(exc))
+            return RunReport(Job.INDUSTRIES, failed={Job.INDUSTRIES: str(exc)})
+
+        rows = self.write(files)
+        return RunReport(Job.INDUSTRIES, rows=rows, ok=sorted(f.industry.key for f in files))
+
+
+@dataclass(frozen=True, slots=True)
+class PeersJob:
+    """Raw amounts for every peer and every watchlist company, symbol by symbol.
+
+    Afterwards it fetches the ECB rates of the currencies it met, which the watchlist's own
+    FX job does not cover, so the multiples can be worked out in one currency.
+    """
+
+    peer_symbols: Callable[[], list[str]]
+    fetch: Callable[[str, str | None], ListingFigures]
+    write: Callable[[Sequence[ListingFigures]], int]
+    fetch_rates: Callable[[set[str]], list[FxRate]]
+    write_rates: Callable[[Sequence[FxRate]], int]
+
+    def run(self, watchlist: Watchlist) -> RunReport:
+        report = RunReport(Job.PEERS)
+        ours = {company.listing.yahoo: company.slug for company in watchlist.companies}
+
+        found = self._fetch_all(ours, report)
+        report.rows = self.write(found)
+        self._refresh_rates(found, report)
+        return report
+
+    def _fetch_all(self, ours: Mapping[str, str], report: RunReport) -> list[ListingFigures]:
+        """Fetch every watchlist and peer symbol once; ``ours`` maps a symbol to its slug."""
+        found: list[ListingFigures] = []
+        for symbol in sorted({*ours, *self.peer_symbols()}):
+            try:
+                found.append(self.fetch(symbol, ours.get(symbol)))
+            except MissingIdentifierError as exc:
+                report.skipped[symbol] = str(exc)
+            except ProviderError as exc:
+                report.failed[symbol] = str(exc)
+            else:
+                report.ok.append(symbol)
+        return found
+
+    def _refresh_rates(self, found: Sequence[ListingFigures], report: RunReport) -> None:
+        currencies = {ccy for figures in found for ccy in (figures.ccy, figures.fin_ccy)}
+        if not currencies:
+            return
+        try:
+            self.write_rates(self.fetch_rates(currencies))
+        except httpx.HTTPError as exc:
+            report.failed["rates"] = describe_error(exc)
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarksJob:
+    """Aggregated industry averages for the regions the industry files name.
+
+    They change once a year, so a region fetched within ``refresh_days`` is left alone.
+    """
+
+    regions: Callable[[], dict[str, date | None]]
+    fetch: Callable[[str], list[IndustryBenchmark]]
+    write: Callable[[str, Sequence[IndustryBenchmark]], int]
+    refresh_days: int
+    today: date
+
+    def run(self, watchlist: Watchlist) -> RunReport:  # noqa: ARG002  (it has no companies)
+        report = RunReport(Job.BENCHMARKS)
+        for region, fetched in self.regions().items():
+            if self._is_fresh(fetched):
+                report.skipped[region] = f"fetched within {self.refresh_days} days"
+                continue
+
+            try:
+                rows = self.fetch(region)
+            except MissingIdentifierError as exc:
+                report.skipped[region] = str(exc)
+            except (ProviderError, httpx.HTTPError) as exc:
+                report.failed[region] = describe_error(exc)
+            else:
+                report.rows += self.write(region, rows)
+                report.ok.append(region)
+        return report
+
+    def _is_fresh(self, fetched: date | None) -> bool:
+        return fetched is not None and (self.today - fetched).days < self.refresh_days
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,6 +448,24 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
             write=store.replace_trades,
         ),
         Job.HISTORY: history,
+        Job.INDUSTRIES: IndustriesJob(
+            load=partial(industries.load_industries, settings.industries_dir),
+            write=store.replace_industries,
+        ),
+        Job.PEERS: PeersJob(
+            peer_symbols=store.peer_symbols,
+            fetch=lambda symbol, slug: yahoo_figures.fetch_figures(symbol, slug, today),
+            write=store.upsert_listing_figures,
+            fetch_rates=partial(fx.fetch_rates, client, DateRange.last_days(RECENT_RATE_DAYS)),
+            write_rates=store.upsert_fx,
+        ),
+        Job.BENCHMARKS: BenchmarksJob(
+            regions=store.benchmark_regions,
+            fetch=partial(damodaran.fetch_benchmarks, client),
+            write=store.replace_benchmarks,
+            refresh_days=settings.benchmark_refresh_days,
+            today=today,
+        ),
     }
 
 

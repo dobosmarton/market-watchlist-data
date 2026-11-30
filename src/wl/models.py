@@ -171,6 +171,117 @@ class PriceHistory(_Record):
     splits: tuple[Split, ...]
 
 
+type Multiple = Literal["ev_ebitda", "pe", "ev_sales"]
+type TrendLevel = Literal["strong_headwind", "headwind", "neutral", "tailwind", "strong_tailwind"]
+type HypeLevel = Literal["none", "building", "peak", "deflating", "washed_out"]
+type AssessmentKind = Literal["long_term", "hype"]
+
+
+class Industry(_Record):
+    """A narrow industry: how its companies are valued, and our two readings of it."""
+
+    key: str  # the file's name
+    name: str
+    region: str  # where its companies compete: Global, Europe, North America ...
+    cyclical: bool  # earnings swing with a cycle, so history uses the cycle-adjusted multiple
+    metric: Multiple  # the multiple its companies are compared on
+    benchmark_industry: str | None  # the matching row of the aggregated industry averages
+    benchmark_region: str | None
+    long_term_level: TrendLevel | None  # the structural trend over five to ten years
+    long_term_summary: str | None
+    long_term_reviewed: date | None
+    hype_level: HypeLevel | None  # the market's mood, kept apart from the long-term trend
+    hype_summary: str | None
+    hype_reviewed: date | None
+
+
+class IndustryMember(_Record):
+    """A watchlist company placed in an industry."""
+
+    industry: str
+    slug: str
+
+
+class Peer(_Record):
+    """A company outside the watchlist that an industry's companies are compared with."""
+
+    industry: str
+    symbol: str  # its Yahoo symbol
+    name: str
+    excluded: str | None  # why it is left out of the comparison for now, if it is
+    value: float | None  # the industry's multiple typed in from a source, replacing Yahoo's
+    value_source_url: str | None
+    value_as_of: date | None
+    # figures typed in from its latest annual report, in full units of rep_ccy; with them its
+    # multiple is worked out on today's market cap and the reported year, like ours
+    rep_period_end: date | None
+    rep_ccy: str | None
+    rep_revenue: float | None
+    rep_ebitda: float | None
+    rep_net_income: float | None
+    rep_cash: float | None
+    rep_debt: float | None
+    rep_associates: float | None
+    rep_source_url: str | None
+
+
+class IndustryEvidence(_Record):
+    """One dated, sourced observation behind an industry's long-term or hype reading."""
+
+    industry: str
+    kind: AssessmentKind
+    seq: int  # its place in the file
+    claim: str
+    date: date
+    source_url: str
+
+
+class IndustryFile(_Record):
+    """An industry file: the industry, its watchlist members, its peers and the evidence."""
+
+    industry: Industry
+    members: tuple[IndustryMember, ...]
+    peers: tuple[Peer, ...]
+    evidence: tuple[IndustryEvidence, ...]
+
+
+class ListingFigures(_Record):
+    """A listed share's market cap and raw trailing amounts, as a data source gives them.
+
+    Only the amounts are kept: the multiples are worked out from them the same way for every
+    share (``marts.listing_multiples``). A source's ready-made ratios can mix the listing's
+    and the reporting currency.
+    """
+
+    symbol: str
+    slug: str | None  # the watchlist company with this symbol, if any
+    name: str
+    as_of: date
+    ccy: str  # of market_cap
+    fin_ccy: str  # of the amounts below
+    market_cap: float
+    ebitda: float | None  # trailing twelve months
+    debt: float | None
+    cash: float | None
+    net_income: float | None  # trailing twelve months
+    revenue: float | None  # trailing twelve months
+    change_52w: float | None  # share price change over 52 weeks, as a fraction
+    source: str
+
+
+class IndustryBenchmark(_Record):
+    """An aggregated industry average for a region (Damodaran, NYU Stern; yearly)."""
+
+    source: str
+    region: str
+    industry: str
+    as_of: date
+    firms: int
+    ev_ebitda: float | None  # firms with positive EBITDA
+    pe: float | None  # aggregate market cap over net income, profitable firms
+    ev_sales: float | None
+
+
 type TradeSide = Literal["buy", "sell"]
 
 

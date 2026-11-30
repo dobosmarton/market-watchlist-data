@@ -91,6 +91,23 @@ TABLES = {
     "own_valuation": "one row per company and metric: today's multiple (current), its "
     "percentile in the company's own monthly history (10 = cheaper than in nine months of "
     "ten), the history's low, median and high (10th, 50th, 90th percentile) and months covered",
+    "raw_industries": "one row per narrow industry (industries/<key>.yaml): region, "
+    "metric, cyclical, the long-term trend and the hype reading with summaries; "
+    "raw_industry_members places watchlist companies, raw_peers lists the peers",
+    "listing_multiples": "one row per listed share (watchlist companies and peers), basis and "
+    "metric (ev_ebitda, pe, ev_sales): every multiple worked out the same way at today's market "
+    "cap and ECB rates, over a source's raw trailing twelve-month amounts (basis ttm; source "
+    "says which) or a peer's typed annual report (basis reported, per industry)",
+    "peer_multiples": "one row per industry peer: its multiple from its annual report "
+    "(reported), on trailing twelve-month figures (ttm) and the one used (value) on the "
+    "industry's basis (peer_data: reported once three peers have report figures, else ttm); "
+    "market_cap_eur, change_52w_pct",
+    "peer_valuation": "one row per watchlist company with an industry: its multiple against "
+    "the peer median (basis peers) or the aggregated industry average (basis broad), "
+    "relative_pct, peers_used; trusted false when its trailing multiple is more than 25% off "
+    "its own report (ttm_gap_pct) and its peers are not yet on reported figures",
+    "raw_industry_benchmarks": "aggregated industry averages by region (Damodaran, NYU Stern, "
+    "yearly): ev_ebitda, pe, ev_sales, firms",
     "positions": "one row per company we hold shares of (from our trades): shares, avg_cost, "
     "cost, price, value, gain and gain_pct in the trading currency (ccy); cost_eur, value_eur, "
     "gain_eur and gain_eur_pct in EUR (cost at each buy day's rate); weight_pct of all open "
@@ -121,6 +138,7 @@ hand-entered), filings, exchange announcements, insider trades and results dates
 companies, identified by slug.
 Start with `companies` or `valuation`; for what changed or deserves attention, `signals`.
 For the owner's own view of a company and what it waits for, `research` and `thesis`.
+For the narrow industries the companies belong to and how we read them, `industries`.
 For what the owner holds and how it is doing, `positions`; `add_trade` records a buy or sell
 the owner reports, `remove_trade` takes one back. Record trades only when the owner says so.
 `financials` gives one company's history in millions of its reporting currency. For anything
@@ -281,6 +299,24 @@ def positions_of(store: Store, today: date) -> Row:
         "ELSE sum(realised_eur) END FROM trades) AS realised_eur FROM positions"
     )
     return {"positions": [_cleaned(row) for row in rows], "total_eur": _cleaned(total)}
+
+
+def industries_of(store: Store) -> list[Row]:
+    """List each industry with its members, the two readings and their evidence."""
+    rows = store.query(
+        """
+        SELECT i.* EXCLUDE (fetched_at),
+               (SELECT list(slug ORDER BY slug) FROM raw_industry_members AS m
+                WHERE m.industry = i.key) AS companies,
+               (SELECT count(*) FROM raw_peers AS p
+                WHERE p.industry = i.key AND p.excluded IS NULL) AS peers,
+               (SELECT list({'kind': e.kind, 'claim': e.claim, 'date': e.date,
+                             'source_url': e.source_url} ORDER BY e.kind, e.seq)
+                FROM raw_industry_evidence AS e WHERE e.industry = i.key) AS evidence
+        FROM raw_industries AS i ORDER BY i.key
+        """
+    )
+    return [_cleaned(row) for row in rows]
 
 
 def position_row(store: Store, slug: str) -> Row | None:
@@ -646,6 +682,18 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         return read(lambda store: thesis_of(store, slug, today))
 
     @server.tool(annotations=_READ)
+    def industries() -> list[dict[str, object]]:
+        """List the narrow industries the watchlist companies belong to, and how we read them.
+
+        Two readings, kept apart: long_term_level (the structural trend over five to ten
+        years: strong_headwind to strong_tailwind) and hype_level (the market's mood: none,
+        building, peak, deflating, washed_out), each with a summary, the review date and
+        dated, sourced evidence. metric is what the industry is valued on; cyclical means its
+        companies are compared with their past on a five-year average of EBITDA.
+        """
+        return read(industries_of)
+
+    @server.tool(annotations=_READ)
     def positions() -> dict[str, object]:
         """List what the owner holds: one row per open position, and the total in EUR.
 
@@ -729,6 +777,9 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         `research` only reloads the notes in research/<slug>.yaml, and `trades` the trades
         in trades.yaml, both without the network. `history` fetches ten years of monthly
         closes, splits and ECB rates, which the multiples' own history is built from.
+        `industries` reloads industries/<key>.yaml (no network), `peers` fetches Yahoo's
+        figures for every peer and watchlist company, and `benchmarks` the aggregated
+        industry averages (at most monthly; they change once a year).
         """
         with lock:
             return refresh_data(settings, what)

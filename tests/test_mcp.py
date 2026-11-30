@@ -172,7 +172,7 @@ async def test_server_lists_the_tools_and_answers_from_the_marts(served: Setting
             "describe", "companies", "valuation", "financials", "prices", "gaps", "query",
             "refresh", "lookup_company", "add_company", "update_company", "remove_company",
             "chart", "signals", "research", "thesis", "positions", "trades", "add_trade",
-            "remove_trade",
+            "remove_trade", "industries",
         }  # fmt: skip
         result = await client.call_tool("financials", {"slug": "acme"})
         assert result.structured_content is not None
