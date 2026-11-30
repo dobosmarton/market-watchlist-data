@@ -128,6 +128,15 @@ Claude reads them through `positions` and `trades`. In `signals`, every row of a
 hold is marked `held` and comes first, and the `position` category adds what a holding has to
 decide on (see [signals](#ask-claude-about-your-watchlist)).
 
+### Multiples over time
+
+`wl refresh history` fetches ten years of monthly closes and ECB rates; `valuation_history`
+values each month-end on the annual report that was out by then, and `own_valuation` ranks
+today's value against that past (a percentile of 10 is cheaper than in nine months of ten).
+It takes several fiscal years of figures (type missing years into `financials/<slug>.yaml`).
+`ev_ebitda_cycle` divides by the average EBITDA of up to five years, so a peak year does not
+look cheap.
+
 ## Outputs
 
 **`exports/valuation.json`**, one row per company: latest price and date, 52-week low, high and
@@ -275,7 +284,7 @@ on a Mac and on a VPS.
 
 | Command | What it does |
 |---|---|
-| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders\|calendar\|research\|trades]` | fetch data (`research` reloads your notes, `trades` your trades), then rebuild the marts |
+| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders\|calendar\|research\|trades\|history]` | fetch data (`research` reloads your notes, `trades` your trades, `history` ten years of monthly closes), then rebuild the marts |
 | `wl export` | write the dashboard JSON files |
 | `wl mcp` | serve the data to Claude over MCP (stdio) |
 | `wl gaps` | concepts missing from each company's latest fiscal year, and years out of date |
@@ -298,6 +307,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | `WL_RESEARCH_DIR` | `research` | your research notes, one `<slug>.yaml` per company |
 | `WL_TRADES_PATH` | `trades.yaml` | your own buys and sells |
 | `WL_PRICE_HISTORY_DAYS` | `400` | days of price and FX history fetched on each refresh |
+| `WL_VALUATION_HISTORY_YEARS` | `10` | years of monthly closes and FX rates behind the multiples' own history |
 | `WL_FILINGS_HISTORY_DAYS` | `365` | days of SEC filings and Form 4s fetched |
 | `WL_HTTP_TIMEOUT_S` | `30` | |
 
@@ -316,6 +326,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | US prices | Twelve Data `time_series` | US listings | free API key (8 req/min, 800/day) |
 | European prices | Yahoo via yfinance (`yahoo` extra) | any exchange Yahoo covers | none; unofficial, personal use |
 | Results and dividend dates | Yahoo's calendar via yfinance (`yahoo` extra) | any company with a Yahoo symbol; estimates | none; unofficial, personal use |
+| Monthly closes and splits | Yahoo via yfinance (`yahoo` extra) | any company with a Yahoo symbol, ten years back | none; unofficial, personal use |
 | Research notes | `research/<slug>.yaml`, written by you | any company you keep notes on | none |
 | Trades | `trades.yaml`, written by you or by Claude's `add_trade` | companies on the watchlist | none |
 | Euronext prices | live.euronext.com price history download | Amsterdam, Brussels, Dublin, Lisbon, Milan, Oslo, Paris (needs the ISIN) | none |
@@ -409,6 +420,12 @@ and the price providers. What remains worth knowing:
   further back has no EUR cost unless you give it an `eur_rate`. Removing a company from the
   watchlist while `trades.yaml` still lists its trades makes `refresh trades` fail until you
   take them out of the file.
+- **Multiples over time**: `valuation_history` prices each month-end with the annual report
+  that was out by then (taken as 90 days after the fiscal year end), so it needs several
+  fiscal years of figures; a company with one year has a history of months, not years.
+  Share counts filed before a split are brought onto today's basis by finding the year the
+  filings were restated (`share_basis`); a split shortly after a large share issue could be
+  misread, so check `share_basis` when a history looks broken.
 - **LEIs**: ESEF companies without an LEI are skipped until you paste in the output of
   `just resolve-ids`. When GLEIF has no ISIN mapping, search GLEIF by the legal name.
 - **Gaps**: after a refresh, `just gaps` lists the concepts missing from each company's

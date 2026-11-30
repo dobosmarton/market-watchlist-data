@@ -24,6 +24,7 @@ from wl.models import (
     Filing,
     InsiderTrade,
     PriceBar,
+    PriceHistory,
     ResearchNote,
     Trade,
 )
@@ -35,7 +36,16 @@ from wl.signal_sources import (
     filings_source,
     insiders_source,
 )
-from wl.sources import bafin, edgar, fx, nasdaq_nordic, newsweb, research, yahoo_calendar
+from wl.sources import (
+    bafin,
+    edgar,
+    fx,
+    nasdaq_nordic,
+    newsweb,
+    price_history,
+    research,
+    yahoo_calendar,
+)
 from wl.sources import trades as trades_source
 from wl.sources.bafin import BafinProvider
 from wl.sources.base import MissingIdentifierError, ProviderError
@@ -44,6 +54,7 @@ from wl.sources.esef import EsefProvider
 from wl.sources.manual import ManualProvider, WithManualYears
 from wl.sources.nasdaq_nordic import NasdaqNordicProvider
 from wl.sources.newsweb import NewswebProvider
+from wl.sources.price_history import YahooHistoryProvider
 from wl.sources.prices import EuronextProvider, TwelveDataProvider, YahooProvider
 from wl.sources.research import ResearchProvider
 from wl.sources.sec import SecProvider
@@ -70,12 +81,14 @@ class Job(StrEnum):
     CALENDAR = "calendar"
     RESEARCH = "research"
     TRADES = "trades"
+    HISTORY = "history"
 
 
 # What a watchlist change fetches for its company; the other jobs wait for a refresh.
 CORE_JOBS = (Job.FX, Job.PRICES, Job.FINANCIALS)
 # Jobs that read one source for the whole list, whichever companies a refresh was asked for.
 WHOLE_LIST_JOBS = (Job.FX, Job.TRADES)
+DAYS_PER_YEAR = 365
 
 
 @dataclass
@@ -121,6 +134,23 @@ class FxJob:
         currencies = watchlist.currencies()
         rows = self.write(self.fetch(currencies))
         return RunReport(Job.FX, rows=rows, ok=sorted(currencies))
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryJob:
+    """What the multiples' history needs: long FX rates, and monthly closes per company."""
+
+    rates: RefreshJob
+    closes: RefreshJob
+
+    def run(self, watchlist: Watchlist) -> RunReport:
+        rates = self.rates.run(watchlist)
+        closes = self.closes.run(watchlist)
+
+        return RunReport(
+            Job.HISTORY, rows=rates.rows + closes.rows, ok=closes.ok, failed=closes.failed,
+            skipped=closes.skipped,
+        )  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
@@ -282,6 +312,16 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
         providers={research.SOURCE: ResearchProvider(settings.research_dir)},
         write=lambda company, found: store.replace_research(company.slug, found),
     )
+    long_window = DateRange.last_days(settings.valuation_history_years * DAYS_PER_YEAR)
+    history = HistoryJob(
+        rates=FxJob(fetch=partial(fx.fetch_rates, client, long_window), write=store.upsert_fx),
+        closes=CompanyJob[PriceHistory](
+            Job.HISTORY,
+            source_of=lambda _company: price_history.SOURCE,
+            providers={price_history.SOURCE: YahooHistoryProvider(long_window)},
+            write=lambda company, found: store.replace_price_history(company.slug, found),
+        ),
+    )
     return {
         Job.FX: FxJob(fetch=partial(fx.fetch_rates, client, window), write=store.upsert_fx),
         Job.PRICES: prices,
@@ -294,6 +334,7 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
             load=partial(trades_source.load_trades, settings.trades_path),
             write=store.replace_trades,
         ),
+        Job.HISTORY: history,
     }
 
 

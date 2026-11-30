@@ -128,6 +128,23 @@ def us_fact(tag: str, value: float, *, start: date | None, end: date, unit: str 
     )  # fmt: skip
 
 
+def fiscal_year(
+    year: int, *, ebitda: float, shares: float, net_income: float = 100e6
+) -> list[Fact]:
+    """One ACME fiscal year: revenue 2bn, cash 500m, debt 1bn, and the figures given."""
+    start, end = date(year, 1, 1), date(year, 12, 31)
+    return [
+        us_fact("Revenues", 2e9, start=start, end=end),
+        us_fact("OperatingIncomeLoss", ebitda - 100e6, start=start, end=end),
+        us_fact("DepreciationDepletionAndAmortization", 100e6, start=start, end=end),
+        us_fact("NetIncomeLoss", net_income, start=start, end=end),
+        us_fact("CashAndCashEquivalentsAtCarryingValue", 500e6, start=None, end=end),
+        us_fact("LongTermDebtNoncurrent", 1e9, start=None, end=end),
+        us_fact("WeightedAverageNumberOfDilutedSharesOutstanding", shares, start=start, end=end,
+                unit="shares"),
+    ]  # fmt: skip
+
+
 def acme_facts(*, without: str | None = None) -> list[Fact]:
     """One complete fiscal year for ACME, optionally without one tag."""
     y0, y1 = date(2024, 1, 1), date(2024, 12, 31)

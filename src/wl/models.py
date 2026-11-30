@@ -144,6 +144,33 @@ class ResearchNote(_Record):
     events: tuple[CalendarEvent, ...]
 
 
+class MonthlyClose(_Record):
+    """A company's last close of a calendar month, dated by the month's last day."""
+
+    slug: str
+    date: date
+    close: float  # as the source gives it: adjusted for every later split
+    ccy: str
+    source: str
+
+
+class Split(_Record):
+    """A share split, or a distribution the price source adjusts older prices for."""
+
+    slug: str
+    date: date
+    ratio: float  # new shares per old share: 2.0 for a 2-for-1 split, 0.5 for a 1-for-2
+    source: str
+
+
+class PriceHistory(_Record):
+    """A company's long price history: a close per month and the splits in between."""
+
+    slug: str
+    closes: tuple[MonthlyClose, ...]
+    splits: tuple[Split, ...]
+
+
 type TradeSide = Literal["buy", "sell"]
 
 

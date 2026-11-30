@@ -105,6 +105,21 @@
     result: VARCHAR
     judged: DATE
     fetched_at: TIMESTAMP
+- name: main.raw_prices_monthly
+  columns:
+    slug: VARCHAR
+    date: DATE
+    close: DOUBLE
+    ccy: VARCHAR
+    source: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.raw_splits
+  columns:
+    slug: VARCHAR
+    date: DATE
+    ratio: DOUBLE
+    source: VARCHAR
+    fetched_at: TIMESTAMP
 - name: main.raw_trades
   columns:
     id: VARCHAR

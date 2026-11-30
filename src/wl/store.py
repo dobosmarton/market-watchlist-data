@@ -29,6 +29,7 @@ if TYPE_CHECKING:
         FxRate,
         InsiderTrade,
         PriceBar,
+        PriceHistory,
         ResearchNote,
         Trade,
     )
@@ -47,6 +48,16 @@ CREATE TABLE IF NOT EXISTS raw_prices (
     slug VARCHAR NOT NULL, date DATE NOT NULL,
     open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE NOT NULL, volume DOUBLE,
     ccy VARCHAR NOT NULL, source VARCHAR NOT NULL, fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (slug, date)
+);
+CREATE TABLE IF NOT EXISTS raw_prices_monthly (
+    slug VARCHAR NOT NULL, date DATE NOT NULL, close DOUBLE NOT NULL,
+    ccy VARCHAR NOT NULL, source VARCHAR NOT NULL, fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (slug, date)
+);
+CREATE TABLE IF NOT EXISTS raw_splits (
+    slug VARCHAR NOT NULL, date DATE NOT NULL, ratio DOUBLE NOT NULL, source VARCHAR NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
     PRIMARY KEY (slug, date)
 );
 CREATE TABLE IF NOT EXISTS raw_facts (
@@ -108,9 +119,10 @@ CREATE TABLE IF NOT EXISTS companies (
 
 # the raw tables that hold one company's rows, all cleared by `delete_company`
 _RESEARCH_TABLES = ("raw_theses", "raw_reviews", "raw_checks")
+_HISTORY_TABLES = ("raw_prices_monthly", "raw_splits")
 _COMPANY_TABLES = (
     "raw_prices", "raw_facts", "raw_filings", "raw_insider_trades", "raw_calendar",
-    "raw_trades", *_RESEARCH_TABLES,
+    "raw_trades", *_RESEARCH_TABLES, *_HISTORY_TABLES,
 )  # fmt: skip
 
 
@@ -204,6 +216,21 @@ class Store:
                 written += 1 + self._write("INSERT INTO raw_reviews", note.reviews)
                 written += self._write("INSERT INTO raw_checks", note.checks)
                 written += self._write("INSERT INTO raw_calendar", note.events)
+            return written
+
+    def replace_price_history(self, slug: str, histories: Sequence[PriceHistory]) -> int:
+        """Replace a company's monthly closes and splits (the source returns them whole).
+
+        A later split changes every earlier close, so the old rows cannot be kept.
+        """
+        with self._transaction():
+            for table in _HISTORY_TABLES:
+                self._con.execute(f"DELETE FROM {table} WHERE slug = ?", [slug])  # noqa: S608
+
+            written = 0
+            for history in histories:
+                written += self._write("INSERT INTO raw_prices_monthly", history.closes)
+                written += self._write("INSERT INTO raw_splits", history.splits)
             return written
 
     def replace_trades(self, trades: Sequence[Trade]) -> int:

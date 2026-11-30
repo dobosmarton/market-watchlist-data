@@ -85,6 +85,12 @@ TABLES = {
     "strengthened, weakened, mixed, unchanged), the period reviewed, note, source_url",
     "raw_checks": "what each thesis waits for: question, due, status (open, passed, partly, "
     "failed, dropped), result and the date judged",
+    "valuation_history": "one row per company, month-end and metric (ev_ebitda, "
+    "ev_ebitda_cycle on the average EBITDA of up to five years, pe, ev_sales): the multiple on "
+    "the annual report that was out by then, back up to ten years; latest marks today's value",
+    "own_valuation": "one row per company and metric: today's multiple (current), its "
+    "percentile in the company's own monthly history (10 = cheaper than in nine months of "
+    "ten), the history's low, median and high (10th, 50th, 90th percentile) and months covered",
     "positions": "one row per company we hold shares of (from our trades): shares, avg_cost, "
     "cost, price, value, gain and gain_pct in the trading currency (ccy); cost_eur, value_eur, "
     "gain_eur and gain_eur_pct in EUR (cost at each buy day's rate); weight_pct of all open "
@@ -721,7 +727,8 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         Takes a minute or two, rewrites the local data and rebuilds the marts. Only call it
         when the user asks for fresh data. Leave `what` empty to refresh everything.
         `research` only reloads the notes in research/<slug>.yaml, and `trades` the trades
-        in trades.yaml, both without the network.
+        in trades.yaml, both without the network. `history` fetches ten years of monthly
+        closes, splits and ECB rates, which the multiples' own history is built from.
         """
         with lock:
             return refresh_data(settings, what)

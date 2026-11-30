@@ -35,6 +35,10 @@
   derived in `marts.trades` and `marts.positions` (average cost, fees in; EUR at each trade
   day's rate), never stored. The file is written only by `wl.trades_file`, through
   `live.add_trade` and `live.remove_trade`. `signals` marks rows of held companies (`held`).
+- Multiples over time (`marts.valuation_history`, `marts.own_valuation`) use annual figures
+  for the past and for today alike, so today's value differs from `valuation` (TTM where
+  10-Qs exist). Yahoo's monthly closes are on today's share basis; `marts.share_basis` brings
+  older filed share counts onto it. `Job.HISTORY` replaces a company's closes and splits whole.
 - SQLMesh rewrites `concat_ws` so that one NULL part empties the whole string; build such
   text with `CASE ... ELSE '' END` parts instead.
 - `make_client` sends `sec_user_agent` (a name and email) to SEC hosts only; every other host

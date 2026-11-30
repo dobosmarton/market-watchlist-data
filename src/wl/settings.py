@@ -28,6 +28,7 @@ class Settings(BaseSettings):
 
     http_timeout_s: float = 30.0
     price_history_days: int = 400
+    valuation_history_years: int = 10  # monthly closes and FX rates behind the multiples' history
     filings_history_days: int = 365  # SEC filings and insider trades
 
     @property

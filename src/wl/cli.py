@@ -36,6 +36,7 @@ class What(StrEnum):
     CALENDAR = Job.CALENDAR.value
     RESEARCH = Job.RESEARCH.value
     TRADES = Job.TRADES.value
+    HISTORY = Job.HISTORY.value
 
 
 @app.callback()
