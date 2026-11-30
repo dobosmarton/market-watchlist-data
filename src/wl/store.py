@@ -31,6 +31,7 @@ if TYPE_CHECKING:
         IndustryFile,
         InsiderTrade,
         ListingFigures,
+        MarketClose,
         PriceBar,
         PriceHistory,
         ResearchNote,
@@ -54,9 +55,15 @@ CREATE TABLE IF NOT EXISTS raw_prices (
     PRIMARY KEY (slug, date)
 );
 CREATE TABLE IF NOT EXISTS raw_prices_monthly (
-    slug VARCHAR NOT NULL, date DATE NOT NULL, close DOUBLE NOT NULL,
+    slug VARCHAR NOT NULL, date DATE NOT NULL, close DOUBLE NOT NULL, adj_close DOUBLE,
     ccy VARCHAR NOT NULL, source VARCHAR NOT NULL, fetched_at TIMESTAMP NOT NULL,
     PRIMARY KEY (slug, date)
+);
+CREATE TABLE IF NOT EXISTS raw_market_closes (
+    symbol VARCHAR NOT NULL, kind VARCHAR NOT NULL, date DATE NOT NULL,
+    adj_close DOUBLE NOT NULL, ccy VARCHAR NOT NULL, source VARCHAR NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (symbol, date)
 );
 CREATE TABLE IF NOT EXISTS raw_splits (
     slug VARCHAR NOT NULL, date DATE NOT NULL, ratio DOUBLE NOT NULL, source VARCHAR NOT NULL,
@@ -146,6 +153,18 @@ CREATE TABLE IF NOT EXISTS raw_industry_benchmarks (
     ev_ebitda DOUBLE, pe DOUBLE, ev_sales DOUBLE, fetched_at TIMESTAMP NOT NULL,
     PRIMARY KEY (source, region, industry)
 );
+CREATE TABLE IF NOT EXISTS score_log (
+    as_of DATE NOT NULL, slug VARCHAR NOT NULL, score DOUBLE NOT NULL, verdict VARCHAR,
+    gate VARCHAR, coverage_pct DOUBLE NOT NULL, held BOOLEAN NOT NULL,
+    buy_from DOUBLE NOT NULL, sell_to DOUBLE NOT NULL, logged_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (as_of, slug)
+);
+CREATE TABLE IF NOT EXISTS score_part_log (
+    as_of DATE NOT NULL, slug VARCHAR NOT NULL, part VARCHAR NOT NULL, score DOUBLE NOT NULL,
+    weight DOUBLE NOT NULL, metric VARCHAR, scale_version INTEGER NOT NULL,
+    logged_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (as_of, slug, part)
+);
 CREATE TABLE IF NOT EXISTS concept_map (
     concept VARCHAR NOT NULL, taxonomy VARCHAR NOT NULL, tag VARCHAR NOT NULL,
     priority INTEGER NOT NULL, kind VARCHAR NOT NULL
@@ -161,6 +180,8 @@ CREATE TABLE IF NOT EXISTS companies (
 # the raw tables that hold one company's rows, all cleared by `delete_company`
 _RESEARCH_TABLES = ("raw_theses", "raw_reviews", "raw_checks")
 _HISTORY_TABLES = ("raw_prices_monthly", "raw_splits")
+# the scores' history: kept when a company leaves, so a dropped Buy stays in the track record
+_LOG_TABLES = ("score_log", "score_part_log")
 _INDUSTRY_TABLES = (
     "raw_industries", "raw_industry_members", "raw_peers", "raw_industry_evidence",
 )  # fmt: skip
@@ -276,6 +297,54 @@ class Store:
                 written += self._write("INSERT INTO raw_prices_monthly", history.closes)
                 written += self._write("INSERT INTO raw_splits", history.splits)
             return written
+
+    def replace_peer_closes(self, symbol: str, closes: Sequence[MarketClose]) -> int:
+        """Replace a peer's monthly closes (the source returns them whole)."""
+        with self._transaction():
+            self._con.execute("DELETE FROM raw_market_closes WHERE symbol = ?", [symbol])
+            return self._write("INSERT INTO raw_market_closes", closes)
+
+    def replace_index_closes(self, closes: Sequence[MarketClose]) -> int:
+        """Replace the benchmark index's monthly closes; a changed setting drops the old index."""
+        with self._transaction():
+            self._con.execute("DELETE FROM raw_market_closes WHERE kind = 'index'")
+            return self._write("INSERT INTO raw_market_closes", closes)
+
+    def log_scores(self) -> int:
+        """Record the current scores and their parts, dated by the scores' price date.
+
+        Logging again on the same day replaces that day; earlier days are never touched.
+        """
+        (latest,) = self.query("SELECT max(as_of) AS as_of FROM marts.scores")
+        as_of = latest["as_of"]
+        if as_of is None:
+            return 0
+
+        logged_at = datetime.now(UTC).replace(tzinfo=None)
+        with self._transaction():
+            for table in _LOG_TABLES:
+                self._con.execute(f"DELETE FROM {table} WHERE as_of = ?", [as_of])  # noqa: S608
+
+            self._con.execute(
+                """
+                INSERT INTO score_log (as_of, slug, score, verdict, gate, coverage_pct, held,
+                    buy_from, sell_to, logged_at)
+                SELECT ?, slug, score, verdict, gate, coverage_pct, held, buy_from, sell_to, ?
+                FROM marts.scores
+                """,
+                [as_of, logged_at],
+            )
+            self._con.execute(
+                """
+                INSERT INTO score_part_log (as_of, slug, part, score, weight, metric,
+                    scale_version, logged_at)
+                SELECT ?, slug, part, score, weight, metric, scale_version, ?
+                FROM marts.score_parts
+                """,
+                [as_of, logged_at],
+            )
+
+        return len(self.query("SELECT slug FROM score_log WHERE as_of = ?", [as_of]))
 
     def replace_industries(self, files: Sequence[IndustryFile]) -> int:
         """Replace every industry, with its members, peers and evidence, by the files'."""

@@ -1,0 +1,349 @@
+from __future__ import annotations
+
+import calendar
+from datetime import date
+from types import MappingProxyType
+from typing import TYPE_CHECKING
+
+import pytest
+
+from wl.mcp_server import track_record_of
+from wl.models import (
+    DateRange,
+    FxRate,
+    MarketClose,
+    MarketKind,
+    MonthlyClose,
+    PriceBar,
+    PriceHistory,
+)
+from wl.pipeline import Job, MarketClosesJob
+from wl.sources.base import ProviderError
+from wl.sources.price_history import Month, parse_market_closes, quote_currency
+
+from .conftest import fiscal_year, with_industry, with_notes
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+    from wl.config import Watchlist
+    from wl.store import Row, Store
+
+JAN_2025 = date(2025, 1, 31)
+
+
+# ---------------------------------------------------------------- helpers
+def month_ends(start: date, count: int) -> list[date]:
+    """List the last day of `count` months, from `start`'s month on."""
+    first = start.year * 12 + start.month - 1  # months counted from January of year 0
+    years_and_months = [divmod(first + n, 12) for n in range(count)]
+    return [month_end(year, month + 1) for year, month in years_and_months]
+
+
+def month_end(year: int, month: int) -> date:
+    return date(year, month, calendar.monthrange(year, month)[1])
+
+
+def with_closes(
+    store: Store, slug: str, *closes: float, start: date = JAN_2025, ccy: str = "EUR"
+) -> None:
+    """Month-end closes (dividends included) for a watchlist company, from `start` on."""
+    days = month_ends(start, len(closes))
+    monthly = tuple(
+        MonthlyClose(slug=slug, date=day, close=close, adj_close=close, ccy=ccy, source="t")
+        for day, close in zip(days, closes, strict=True)
+    )
+
+    store.replace_price_history(slug, [PriceHistory(slug=slug, closes=monthly, splits=())])
+
+
+def market(symbol: str, kind: MarketKind, *closes: float) -> list[MarketClose]:
+    days = month_ends(JAN_2025, len(closes))
+    return [
+        MarketClose(symbol=symbol, kind=kind, date=day, adj_close=close, ccy="EUR", source="t")
+        for day, close in zip(days, closes, strict=True)
+    ]
+
+
+def with_index(store: Store, *closes: float) -> None:
+    store.replace_index_closes(market("IWDA.AS", "index", *closes))
+
+
+def with_logged(
+    store: Store, slug: str, as_of: date, score: float, verdict: str, **parts: float
+) -> None:
+    """Log a score as a refresh would, with the part scores given."""
+    store.query(
+        "INSERT INTO score_log VALUES (?, ?, ?, ?, NULL, 100, FALSE, 65, 35, now())",
+        [as_of, slug, score, verdict],
+    )
+
+    for part, value in parts.items():
+        store.query(
+            "INSERT INTO score_part_log VALUES (?, ?, ?, ?, 0.25, NULL, 1, now())",
+            [as_of, slug, part, value],
+        )
+
+
+def outcome(store: Store, horizon: int = 3) -> Row:
+    (row,) = store.query(
+        "SELECT * FROM forward_returns WHERE slug = 'acme' AND month = ? AND horizon = ?",
+        [JAN_2025, horizon],
+    )
+    return row
+
+
+def logged(store: Store) -> list[Row]:
+    return store.query("SELECT as_of, slug, score, verdict FROM score_log ORDER BY as_of")
+
+
+# ---------------------------------------------------------------- the log
+def test_logging_records_every_score_and_its_parts(loaded: Store) -> None:
+    with_notes(loaded)
+
+    written = loaded.log_scores()
+
+    (part,) = loaded.query("SELECT part, weight, scale_version FROM score_part_log")
+    assert written == 1  # ACME; euro-co has no research notes, so no score
+    assert logged(loaded)[0]["as_of"] == date(2026, 10, 27)  # the scores' price date
+    assert (part["part"], float(str(part["weight"])), part["scale_version"]) == ("thesis", 0.3, 1)
+
+
+def test_logging_again_the_same_day_replaces_that_day(loaded: Store) -> None:
+    with_notes(loaded, "weakened")
+    loaded.log_scores()
+    with_notes(loaded, "strengthened")
+
+    loaded.log_scores()
+
+    (row,) = logged(loaded)
+    assert row["score"] == pytest.approx(100.0)  # thesis +2.0 alone
+
+
+def test_a_new_day_is_added_and_the_old_one_kept(loaded: Store) -> None:
+    with_notes(loaded)
+    loaded.log_scores()
+    next_day = PriceBar(
+        slug="acme", date=date(2026, 10, 28), open=None, high=None, low=None, close=51.0,
+        volume=None, ccy="USD", source="t",
+    )  # fmt: skip
+    loaded.upsert_prices([next_day])
+
+    loaded.log_scores()
+
+    assert [row["as_of"] for row in logged(loaded)] == [date(2026, 10, 27), date(2026, 10, 28)]
+
+
+def test_a_company_that_leaves_keeps_its_log(loaded: Store) -> None:
+    with_notes(loaded)
+    loaded.log_scores()
+
+    loaded.delete_company("acme")
+
+    assert len(logged(loaded)) == 1  # a dropped company's verdicts stay in the record
+
+
+# ---------------------------------------------------------------- monthly closes of peers and index
+def test_market_closes_keep_finished_months_with_an_adjusted_close() -> None:
+    window = DateRange(date(2016, 11, 30), date(2026, 11, 28))
+    months = [Month(date(2026, 9, 1), 10.0, 9.5), Month(date(2026, 10, 1), 11.0, None),
+              Month(date(2026, 11, 1), 12.0, 12.0)]  # fmt: skip
+
+    found = parse_market_closes("WID.DE", "peer", "EUR", months, window)
+
+    assert [(c.date, c.adj_close, c.kind) for c in found] == [(date(2026, 9, 30), 9.5, "peer")]
+
+
+def test_the_quote_currency_is_read_from_a_mapping_that_is_not_a_dict() -> None:
+    metadata = MappingProxyType({"currency": "GBp", "symbol": "SPX.L"})  # as yfinance's own
+
+    assert quote_currency(metadata) == "GBP"
+
+
+def test_without_metadata_there_is_no_quote_currency() -> None:
+    assert quote_currency(None) is None
+
+
+def test_the_market_job_reports_a_failing_symbol_and_goes_on(watchlist: Watchlist) -> None:
+    written: dict[str, int] = {}
+
+    def fetch(symbol: str) -> list[MarketClose]:
+        if symbol == "BAD":
+            msg = "no currency"
+            raise ProviderError(msg)
+        return market(symbol, "peer", 10.0, 11.0)
+
+    def write(symbol: str, closes: Sequence[MarketClose]) -> int:
+        written[symbol] = len(closes)
+        return len(closes)
+
+    job = MarketClosesJob(symbols=lambda: ["A", "BAD", "B"], fetch=fetch, write=write)
+
+    report = job.run(watchlist)
+
+    assert (report.job, report.ok, report.rows) == (Job.HISTORY, ["A", "B"], 4)
+    assert report.failed == {"BAD": "no currency"}
+
+
+def test_a_changed_index_replaces_the_old_one(loaded: Store) -> None:
+    loaded.replace_index_closes(market("OLD.AS", "index", 10.0))
+
+    loaded.replace_index_closes(market("IWDA.AS", "index", 20.0))
+
+    assert loaded.query("SELECT DISTINCT symbol FROM raw_market_closes") == [{"symbol": "IWDA.AS"}]
+
+
+# ---------------------------------------------------------------- what followed
+def test_a_forward_return_runs_from_one_month_end_to_another(loaded: Store) -> None:
+    with_closes(loaded, "acme", 100.0, 102.0, 104.0, 110.0)  # January to April
+
+    assert outcome(loaded)["return_pct"] == pytest.approx(10.0)
+
+
+def test_a_horizon_that_has_not_passed_has_no_return(loaded: Store) -> None:
+    with_closes(loaded, "acme", 100.0, 102.0, 104.0, 110.0)
+
+    found = loaded.query("SELECT * FROM forward_returns WHERE slug = 'acme' AND horizon = 6")
+
+    assert found == []
+
+
+def test_the_excess_over_peers_uses_their_median_in_their_own_currency(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_industry(loaded, tmp_path)  # peers A, B and C
+    with_closes(loaded, "acme", 100.0, 100.0, 100.0, 110.0)
+    for symbol, end in (("A", 100.0), ("B", 105.0), ("C", 120.0)):
+        loaded.replace_peer_closes(symbol, market(symbol, "peer", 100.0, 100.0, 100.0, end))
+
+    row = outcome(loaded)
+
+    assert (row["peers_return_pct"], row["peers_used"]) == (pytest.approx(5.0), 3)
+    assert row["excess_peers_pct"] == pytest.approx(5.0)
+
+
+def test_with_fewer_than_three_peers_there_is_no_peer_excess(loaded: Store, tmp_path: Path) -> None:
+    with_industry(loaded, tmp_path)
+    with_closes(loaded, "acme", 100.0, 100.0, 100.0, 110.0)
+    for symbol in ("A", "B"):
+        loaded.replace_peer_closes(symbol, market(symbol, "peer", 100.0, 100.0, 100.0, 104.0))
+
+    row = outcome(loaded)
+
+    assert (row["peers_used"], row["excess_peers_pct"]) == (2, None)
+
+
+def test_the_excess_over_the_index_is_in_euros(loaded: Store) -> None:
+    # ACME rises 10% in USD while the dollar falls from 1.0 to 1.1 to the euro: flat in EUR
+    loaded.upsert_fx([
+        FxRate(date=date(2025, 1, 31), base="EUR", quote="USD", rate=1.0, source="t"),
+        FxRate(date=date(2025, 4, 30), base="EUR", quote="USD", rate=1.1, source="t"),
+    ])  # fmt: skip
+    with_closes(loaded, "acme", 100.0, 100.0, 100.0, 110.0, ccy="USD")
+    with_index(loaded, 100.0, 101.0, 102.0, 104.0)
+
+    row = outcome(loaded)
+
+    assert (row["return_pct"], row["return_eur_pct"]) == (pytest.approx(10.0), pytest.approx(0.0))
+    assert row["excess_index_pct"] == pytest.approx(-4.0)
+
+
+# ---------------------------------------------------------------- how the logged scores did
+def test_a_month_counts_once_with_its_last_score(loaded: Store) -> None:
+    with_logged(loaded, "acme", date(2025, 1, 10), 40.0, "hold")
+    with_logged(loaded, "acme", date(2025, 1, 20), 70.0, "buy")
+
+    rows = loaded.query("SELECT DISTINCT month, score FROM score_outcomes WHERE slug = 'acme'")
+
+    assert rows == [{"month": JAN_2025, "score": 70.0}]
+
+
+def test_an_outcome_waits_for_its_horizon(loaded: Store) -> None:
+    with_logged(loaded, "acme", date(2025, 1, 20), 70.0, "buy")
+    with_closes(loaded, "acme", 100.0, 102.0, 104.0, 110.0)
+
+    rows = loaded.query(
+        "SELECT horizon, due, return_pct FROM score_outcomes WHERE slug = 'acme' ORDER BY horizon"
+    )
+
+    assert [(r["horizon"], r["due"]) for r in rows] == [
+        (3, date(2025, 4, 30)), (6, date(2025, 7, 31)), (12, date(2026, 1, 31)),
+    ]  # fmt: skip
+    assert [r["return_pct"] is None for r in rows] == [False, True, True]
+
+
+def test_a_buy_that_beat_the_index_counts_as_a_hit(loaded: Store) -> None:
+    with_logged(loaded, "acme", date(2025, 1, 20), 70.0, "buy")
+    with_closes(loaded, "acme", 100.0, 102.0, 104.0, 110.0)
+    with_index(loaded, 100.0, 101.0, 102.0, 104.0)
+
+    (row,) = loaded.query(
+        "SELECT * FROM track_record WHERE horizon = 3 AND verdict = 'buy' AND benchmark = 'index'"
+    )
+
+    assert (row["observations"], row["hit_pct"]) == (1, pytest.approx(100.0))
+    assert row["avg_excess_pct"] == pytest.approx(6.0)
+    assert row["meaningful"] is False  # one month is far from twelve
+
+
+def test_a_part_that_ranks_the_returns_gets_a_positive_correlation(loaded: Store) -> None:
+    with_index(loaded, 100.0, 100.0, 100.0, 100.0)
+    for slug, part, end in (("a", 2.0, 130.0), ("b", 0.0, 110.0), ("c", -2.0, 90.0)):
+        with_logged(loaded, slug, date(2025, 1, 20), 50.0, "hold", history=part)
+        with_closes(loaded, slug, 100.0, 100.0, 100.0, end)
+
+    (row,) = loaded.query(
+        "SELECT * FROM part_record WHERE source = 'logged' AND horizon = 3 AND part = 'history' "
+        "AND benchmark = 'index'"
+    )
+
+    assert (row["mean_ic"], row["months"]) == (pytest.approx(1.0), 1)
+    assert (row["high_avg_excess_pct"], row["low_avg_excess_pct"]) == (
+        pytest.approx(30.0), pytest.approx(-10.0),
+    )  # fmt: skip
+
+
+# ---------------------------------------------------------------- the own-history backtest
+def with_rising_history(store: Store) -> None:
+    """Four fiscal years and 40 month-ends from April 2022, each dearer than all before."""
+    years = [fiscal_year(y, ebitda=300e6, shares=100e6) for y in (2021, 2022, 2023, 2024)]
+    store.replace_facts("acme", [fact for year in years for fact in year])
+    with_closes(store, "acme", *[30.0 + n for n in range(40)], start=date(2022, 4, 30))
+
+
+def test_the_backtest_ranks_each_month_against_earlier_months_only(loaded: Store) -> None:
+    with_rising_history(loaded)
+
+    rows = loaded.query(
+        "SELECT DISTINCT month, months_before, percentile, part_score FROM history_backtest "
+        "ORDER BY month"
+    )
+
+    # later, dearer months would pull the percentile down if they counted
+    assert rows[0]["months_before"] == 36
+    assert {(r["percentile"], r["part_score"]) for r in rows} == {(100.0, -2.0)}
+
+
+def test_the_backtest_measures_what_followed(loaded: Store) -> None:
+    with_rising_history(loaded)
+
+    (row,) = loaded.query(
+        "SELECT return_pct FROM history_backtest WHERE month = '2025-04-30' AND horizon = 3"
+    )
+
+    assert row["return_pct"] == pytest.approx((69 / 66 - 1) * 100)
+
+
+# ---------------------------------------------------------------- the tool
+def test_the_track_record_tool_reports_the_log_and_the_caveats(loaded: Store) -> None:
+    with_notes(loaded)
+    loaded.log_scores()
+
+    found = track_record_of(loaded)
+
+    log = found["logged"]
+    assert isinstance(log, dict)
+    assert (log["days"], log["months"], log["next_outcome_due"]) == (1, 1, "2027-01-31")
+    assert found["history_backtest"] == []
+    assert "12 months" in str(found["caveats"])

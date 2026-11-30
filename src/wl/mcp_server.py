@@ -111,7 +111,24 @@ TABLES = {
     "score_parts": "one row per company and part of the decision score (thesis, history, "
     "peers, long_term, hype): score from -2 to +2, weight, reason",
     "scores": "one row per company: the decision score (0-100), verdict (buy, hold, sell or "
-    "null), gate, coverage_pct, action in words and the main reasons",
+    "null), gate, coverage_pct, action in words, the main reasons, the buy_from and sell_to "
+    "thresholds",
+    "score_log": "the scores' history: one row per day a refresh logged them and company "
+    "(score, verdict, gate, held, thresholds); never rewritten, kept when a company leaves; "
+    "score_part_log has each part's score, weight and metric",
+    "forward_returns": "one row per company, month-end and horizon (3, 6, 12 months): what "
+    "followed, dividends included: return_pct (own currency), return_eur_pct, the peers' "
+    "median return, the benchmark index (EUR) and the excess over each (percentage points)",
+    "score_outcomes": "one row per logged company-month and horizon: the score, verdict and "
+    "part scores then, due (when the outcome is known) and, once known, the returns and "
+    "excess over peers and index",
+    "track_record": "per horizon, verdict and benchmark (peers or index): observations, "
+    "months, average and median excess return, hit_pct, meaningful (12+ months)",
+    "part_record": "per source (logged, or backtest of the own-history part), horizon, part "
+    "and benchmark: mean_ic (rank correlation of the part's score with the excess return), "
+    "average excess where the part said +1 or more, between, -1 or less; meaningful",
+    "history_backtest": "the own-history part tried on the past: per company and month-end, "
+    "the percentile against earlier months only, the part score it gives, what followed",
     "positions": "one row per company we hold shares of (from our trades): shares, avg_cost, "
     "cost, price, value, gain and gain_pct in the trading currency (ccy); cost_eur, value_eur, "
     "gain_eur and gain_eur_pct in EUR (cost at each buy day's rate); weight_pct of all open "
@@ -143,7 +160,8 @@ companies, identified by slug.
 Start with `companies` or `valuation`; for what changed or deserves attention, `signals`.
 For the owner's own view of a company and what it waits for, `research` and `thesis`.
 For which companies to consider buying, holding or selling, `scores`, and `score` for one
-company's reasons; `industries` for the industry readings behind them.
+company's reasons; `industries` for the industry readings behind them; `track_record` for
+how accurate the scores have been.
 For what the owner holds and how it is doing, `positions`; `add_trade` records a buy or sell
 the owner reports, `remove_trade` takes one back. Record trades only when the owner says so.
 `financials` gives one company's history in millions of its reporting currency. For anything
@@ -356,6 +374,53 @@ def _peers_of(store: Store, slug: str) -> list[Row]:
         [slug],
     )
     return [_cleaned(row) for row in rows]
+
+
+_TRACK_RECORD_CAVEATS = (
+    "Fewer than 12 months of outcomes (meaningful false) is mostly noise: do not change the "
+    "weights on it. Monthly observations over 6 and 12 months overlap, so neighbouring months "
+    "are not independent. The backtest covers only the own-history part, on companies chosen "
+    "today (survivors, and our selection), with today's industry and multiple: read it as a "
+    "direction, not proof."
+)
+
+
+def track_record_of(store: Store) -> Row:
+    """How the scores did: the logged verdicts and parts, and the own-history backtest."""
+    (log,) = store.query(
+        """
+        SELECT min(as_of) AS since, max(as_of) AS latest, count(DISTINCT as_of) AS days,
+               count(DISTINCT last_day(as_of)) AS months
+        FROM score_log
+        """
+    )
+    (pending,) = store.query(
+        "SELECT min(due) AS next_outcome_due FROM score_outcomes WHERE return_pct IS NULL"
+    )
+    verdicts = store.query("SELECT * FROM track_record ORDER BY horizon, verdict, benchmark")
+    parts = store.query(
+        """
+        SELECT * EXCLUDE (source) FROM part_record
+        WHERE source = 'logged' ORDER BY horizon, part, benchmark
+        """
+    )
+    backtest = store.query(
+        """
+        SELECT * EXCLUDE (source, part) FROM part_record
+        WHERE source = 'backtest' ORDER BY horizon, benchmark
+        """
+    )
+
+    return {
+        "logged": {
+            **_cleaned(log),
+            **_cleaned(pending),
+            "verdicts": [_cleaned(row) for row in verdicts],
+            "parts": [_cleaned(row) for row in parts],
+        },
+        "history_backtest": [_cleaned(row) for row in backtest],
+        "caveats": _TRACK_RECORD_CAVEATS,
+    }
 
 
 def industries_of(store: Store) -> list[Row]:
@@ -770,6 +835,23 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         return read(lambda store: score_of(store, slug))
 
     @server.tool(annotations=_READ)
+    def track_record() -> dict[str, object]:
+        """How accurate the decision score has been, and which parts earn their weight.
+
+        Every refresh logs each company's score and parts. logged: since when, how many
+        months, and the next date an outcome becomes known; verdicts: per horizon (3, 6, 12
+        months), verdict and benchmark, how the stocks did against their industry's peers
+        (each in its own currency) and against a world index in EUR, dividends included:
+        average excess return and hit_pct (a buy that beat the benchmark, a sell that
+        lagged it); parts: per part, mean_ic (above 0, a higher part score went with a
+        better return) and the average excess where the part said for, neutral, against.
+        history_backtest: the own-history part tried on ten years of the past, an early
+        and biased read. Read caveats before drawing conclusions: below 12 months
+        (meaningful false) do not suggest changing the weights.
+        """
+        return read(track_record_of)
+
+    @server.tool(annotations=_READ)
     def industries() -> list[dict[str, object]]:
         """List the narrow industries the watchlist companies belong to, and how we read them.
 
@@ -867,7 +949,9 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         closes, splits and ECB rates, which the multiples' own history is built from.
         `industries` reloads industries/<key>.yaml (no network), `peers` fetches Yahoo's
         figures for every peer and watchlist company, and `benchmarks` the aggregated
-        industry averages (at most monthly; they change once a year).
+        industry averages (at most monthly; they change once a year). `history` also fetches
+        the peers' and the benchmark index's monthly closes for the track record. Every
+        refresh logs the scores it ends with (one entry per day).
         """
         with lock:
             return refresh_data(settings, what)

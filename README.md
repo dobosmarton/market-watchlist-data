@@ -182,6 +182,29 @@ What feeds it:
 
 It is a screen on your research and filed figures, not a finished valuation.
 
+### Track record
+
+Every refresh logs each company's score, verdict and part scores (`score_log`,
+`score_part_log`, one entry per day). The log is history: it is never rewritten, and a
+company that leaves the watchlist keeps its rows, so a Buy that went wrong and was dropped
+still counts. `wl refresh history` also fetches ten years of monthly closes for every peer
+and for a world index fund in EUR (`WL_BENCHMARK_INDEX`, iShares Core MSCI World), with
+dividends reinvested.
+
+- Each company's last score of a month is measured from that month-end over 3, 6 and 12
+  months: its return against the median of its industry's peers (each in its own currency)
+  and, in EUR, against the index (`marts.score_outcomes`).
+- `marts.track_record` sums the verdicts up: average excess return and how often a buy beat
+  the benchmark or a sell lagged it. `marts.part_record` shows for each part whether a higher
+  part score went with a better return (the rank correlation within each month, averaged).
+  Logged part scores let the past be re-scored with other weights.
+- `marts.history_backtest` tries the own-history part on the past ten years, each month
+  against only the months before it. It is an early read with a bias: these are companies
+  chosen today.
+
+Below twelve months of outcomes the numbers are mostly noise (`meaningful` is false); the
+weights should not change on them.
+
 ## Outputs
 
 **`exports/valuation.json`**, one row per company: latest price and date, 52-week low, high and
@@ -209,6 +232,7 @@ like "which companies have net cash and trade below 10× EV/EBITDA?".
 | `scores` | every company ranked by its decision score, with the verdict (buy, hold, sell) and the main reasons |
 | `score` | one company's score in full: each part and its reason, its own valuation history, its peers |
 | `industries` | the narrow industries, with the long-term trend and the hype reading and their evidence |
+| `track_record` | how accurate the scores have been: verdicts and parts against peers and a world index, and the own-history backtest |
 | `positions` | what you hold, from `trades.yaml`: shares, average cost, value and gain per position in its currency and in EUR, your view of it, and the total |
 | `trades` | your trades, oldest first, with the position and cost each leaves and what each sell realised |
 | `add_trade`, `remove_trade` | record a buy or sell you report in `trades.yaml`, or take one back |
@@ -331,7 +355,7 @@ on a Mac and on a VPS.
 
 | Command | What it does |
 |---|---|
-| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders\|calendar\|research\|trades\|history\|industries\|peers\|benchmarks]` | fetch data (`research`, `trades` and `industries` reload your files, `history` ten years of monthly closes, `peers` Yahoo's figures for the peers, `benchmarks` the aggregated industry averages), then rebuild the marts |
+| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders\|calendar\|research\|trades\|history\|industries\|peers\|benchmarks]` | fetch data (`research`, `trades` and `industries` reload your files, `history` ten years of monthly closes (also of the peers and the benchmark index), `peers` Yahoo's figures for the peers, `benchmarks` the aggregated industry averages), then rebuild the marts |
 | `wl export` | write the dashboard JSON files |
 | `wl mcp` | serve the data to Claude over MCP (stdio) |
 | `wl gaps` | concepts missing from each company's latest fiscal year, and years out of date |
@@ -357,6 +381,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | `WL_VALUATION_HISTORY_YEARS` | `10` | years of monthly closes and FX rates behind the multiples' own history |
 | `WL_INDUSTRIES_DIR` | `industries` | industry files, one `<key>.yaml` per narrow industry |
 | `WL_BENCHMARK_REFRESH_DAYS` | `30` | a region's aggregated industry averages are fetched again after this many days |
+| `WL_BENCHMARK_INDEX` | `IWDA.AS` | the Yahoo symbol of the index fund (in EUR, dividends reinvested) the track record compares verdicts with |
 | `WL_FILINGS_HISTORY_DAYS` | `365` | days of SEC filings and Form 4s fetched |
 | `WL_HTTP_TIMEOUT_S` | `30` | |
 

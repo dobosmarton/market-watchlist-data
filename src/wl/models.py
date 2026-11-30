@@ -150,6 +150,21 @@ class MonthlyClose(_Record):
     slug: str
     date: date
     close: float  # as the source gives it: adjusted for every later split
+    adj_close: float | None  # adjusted for dividends too: what holding the share returned
+    ccy: str
+    source: str
+
+
+type MarketKind = Literal["peer", "index"]
+
+
+class MarketClose(_Record):
+    """A peer's or the benchmark index's last close of a month, adjusted for dividends."""
+
+    symbol: str  # its Yahoo symbol
+    kind: MarketKind
+    date: date
+    adj_close: float
     ccy: str
     source: str
 

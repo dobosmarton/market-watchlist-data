@@ -22,8 +22,8 @@ def history(*closes: tuple[str, float], splits: tuple[tuple[str, float], ...] = 
     return PriceHistory(
         slug="acme",
         closes=tuple(
-            MonthlyClose(slug="acme", date=date.fromisoformat(day), close=close, ccy="USD",
-                         source="yahoo")
+            MonthlyClose(slug="acme", date=date.fromisoformat(day), close=close, adj_close=close,
+                         ccy="USD", source="yahoo")
             for day, close in closes
         ),
         splits=tuple(
@@ -49,15 +49,15 @@ def own(store: Store, metric: str) -> Row:
 
 # ---------------------------------------------------------------- the source
 def test_history_keeps_finished_months_dated_by_their_last_day() -> None:
-    months = [Month(date(2024, 2, 1), 40.0), Month(date(2026, 10, 1), 50.0),
-              Month(date(2026, 11, 1), 55.0), Month(date(2025, 6, 1), 0.0)]  # fmt: skip
+    months = [Month(date(2024, 2, 1), 40.0, 42.0), Month(date(2026, 10, 1), 50.0, None),
+              Month(date(2026, 11, 1), 55.0, 55.0), Month(date(2025, 6, 1), 0.0, None)]  # fmt: skip
     splits = [(date(2022, 9, 14), 3.0), (date(2010, 1, 4), 2.0)]
 
     found = parse_history(make_company(), months, splits, WINDOW)
 
-    assert [(c.date, c.close, c.ccy) for c in found.closes] == [
-        (date(2024, 2, 29), 40.0, "USD"),
-        (date(2026, 10, 31), 50.0, "USD"),  # November is still running; zero is no close
+    assert [(c.date, c.close, c.adj_close, c.ccy) for c in found.closes] == [
+        (date(2024, 2, 29), 40.0, 42.0, "USD"),
+        (date(2026, 10, 31), 50.0, None, "USD"),  # November is still running; zero is no close
     ]
     assert [(s.date, s.ratio) for s in found.splits] == [(date(2022, 9, 14), 3.0)]
 
@@ -96,13 +96,15 @@ class _Stub:
 def test_the_history_job_reports_the_companies_and_counts_the_rates(watchlist: Watchlist) -> None:
     rates = _Stub(RunReport(Job.FX, rows=40, ok=["USD"]))
     closes = _Stub(RunReport(Job.HISTORY, rows=7, ok=["acme"], failed={"euro-co": "no symbol"}))
-    job = HistoryJob(rates=rates, closes=closes)
+    peers = _Stub(RunReport(Job.HISTORY, rows=5, ok=["WID.DE"], failed={"BAD": "no currency"}))
+    index = _Stub(RunReport(Job.HISTORY, rows=3, ok=["IWDA.AS"]))
+    job = HistoryJob(rates=rates, closes=closes, peer_closes=peers, index_closes=index)
 
     report = job.run(watchlist)
 
-    assert (report.job, report.rows) == (Job.HISTORY, 47)
-    assert report.ok == ["acme"]
-    assert report.failed == {"euro-co": "no symbol"}
+    assert (report.job, report.rows) == (Job.HISTORY, 55)
+    assert report.ok == ["acme", "WID.DE", "IWDA.AS"]
+    assert report.failed == {"euro-co": "no symbol", "BAD": "no currency"}
 
 
 # ---------------------------------------------------------------- multiples over time

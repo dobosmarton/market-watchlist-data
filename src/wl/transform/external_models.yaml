@@ -110,6 +110,7 @@
     slug: VARCHAR
     date: DATE
     close: DOUBLE
+    adj_close: DOUBLE
     ccy: VARCHAR
     source: VARCHAR
     fetched_at: TIMESTAMP
@@ -226,3 +227,34 @@
     tag: VARCHAR
     priority: INTEGER
     kind: VARCHAR
+- name: main.raw_market_closes
+  columns:
+    symbol: VARCHAR
+    kind: VARCHAR
+    date: DATE
+    adj_close: DOUBLE
+    ccy: VARCHAR
+    source: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.score_log
+  columns:
+    as_of: DATE
+    slug: VARCHAR
+    score: DOUBLE
+    verdict: VARCHAR
+    gate: VARCHAR
+    coverage_pct: DOUBLE
+    held: BOOLEAN
+    buy_from: DOUBLE
+    sell_to: DOUBLE
+    logged_at: TIMESTAMP
+- name: main.score_part_log
+  columns:
+    as_of: DATE
+    slug: VARCHAR
+    part: VARCHAR
+    score: DOUBLE
+    weight: DOUBLE
+    metric: VARCHAR
+    scale_version: INTEGER
+    logged_at: TIMESTAMP

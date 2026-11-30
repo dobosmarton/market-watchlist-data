@@ -54,7 +54,8 @@ def with_history(store: Store, *closes: float) -> None:
     months = [date(2025 + (3 + n) // 12, (3 + n) % 12 + 1, 28) for n in range(len(closes))]
     store.replace_price_history("acme", [PriceHistory(
         slug="acme",
-        closes=tuple(MonthlyClose(slug="acme", date=day, close=close, ccy="USD", source="t")
+        closes=tuple(MonthlyClose(slug="acme", date=day, close=close, adj_close=close, ccy="USD",
+                                  source="t")
                      for day, close in zip(months, closes, strict=True)),
         splits=(),
     )])  # fmt: skip

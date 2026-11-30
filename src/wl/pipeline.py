@@ -26,6 +26,7 @@ from wl.models import (
     IndustryFile,
     InsiderTrade,
     ListingFigures,
+    MarketClose,
     PriceBar,
     PriceHistory,
     ResearchNote,
@@ -149,19 +150,51 @@ class FxJob:
 
 @dataclass(frozen=True, slots=True)
 class HistoryJob:
-    """What the multiples' history needs: long FX rates, and monthly closes per company."""
+    """Long history: rates and monthly closes, for multiples over time and the track record.
+
+    The rates and each company's closes feed the multiples' history; the closes of the peers
+    and the benchmark index measure how the scores did.
+    """
 
     rates: RefreshJob
     closes: RefreshJob
+    peer_closes: RefreshJob
+    index_closes: RefreshJob
 
     def run(self, watchlist: Watchlist) -> RunReport:
         rates = self.rates.run(watchlist)
-        closes = self.closes.run(watchlist)
+        steps = [job.run(watchlist) for job in (self.closes, self.peer_closes, self.index_closes)]
 
         return RunReport(
-            Job.HISTORY, rows=rates.rows + closes.rows, ok=closes.ok, failed=closes.failed,
-            skipped=closes.skipped,
-        )  # fmt: skip
+            Job.HISTORY,
+            rows=rates.rows + sum(step.rows for step in steps),
+            ok=[name for step in steps for name in step.ok],
+            failed={name: why for step in steps for name, why in step.failed.items()},
+            skipped={name: why for step in steps for name, why in step.skipped.items()},
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class MarketClosesJob:
+    """Monthly closes, dividends included, symbol by symbol: the peers, or the index."""
+
+    symbols: Callable[[], list[str]]
+    fetch: Callable[[str], list[MarketClose]]
+    write: Callable[[str, Sequence[MarketClose]], int]
+
+    def run(self, watchlist: Watchlist) -> RunReport:  # noqa: ARG002  (it has no companies)
+        report = RunReport(Job.HISTORY)
+        for symbol in self.symbols():
+            try:
+                closes = self.fetch(symbol)
+            except MissingIdentifierError as exc:
+                report.skipped[symbol] = str(exc)
+            except ProviderError as exc:
+                report.failed[symbol] = str(exc)
+            else:
+                report.rows += self.write(symbol, closes)
+                report.ok.append(symbol)
+        return report
 
 
 @dataclass(frozen=True, slots=True)
@@ -343,7 +376,10 @@ def run_refresh(
     *,
     slugs: Collection[str] | None = None,
 ) -> list[RunReport]:
-    """Run some jobs, or all of them, then rebuild the marts once the store is closed.
+    """Run some jobs, or all of them, rebuild the marts, then log the scores they give.
+
+    The marts are rebuilt once the store is closed; the scores' log is the track record's
+    history.
 
     With ``slugs``, the per-company jobs cover those companies only; FX still covers every
     currency on the watchlist, and the trades file is always read whole.
@@ -359,8 +395,16 @@ def run_refresh(
             selected_job.run(watchlist if name in WHOLE_LIST_JOBS else chosen)
             for name, selected_job in selected
         ]
+
     build_marts(settings)
+    log_scores(settings)
     return reports
+
+
+def log_scores(settings: Settings) -> int:
+    """Log the scores the marts give now; a store of its own, as SQLMesh's build is done."""
+    with Store.open(settings) as store:
+        return store.log_scores()
 
 
 def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[Job, RefreshJob]:
@@ -433,6 +477,16 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
             source_of=lambda _company: price_history.SOURCE,
             providers={price_history.SOURCE: YahooHistoryProvider(long_window)},
             write=lambda company, found: store.replace_price_history(company.slug, found),
+        ),
+        peer_closes=MarketClosesJob(
+            symbols=store.peer_symbols,
+            fetch=lambda symbol: price_history.fetch_market_closes(symbol, "peer", long_window),
+            write=store.replace_peer_closes,
+        ),
+        index_closes=MarketClosesJob(
+            symbols=lambda: [settings.benchmark_index],
+            fetch=lambda symbol: price_history.fetch_market_closes(symbol, "index", long_window),
+            write=lambda _symbol, closes: store.replace_index_closes(closes),
         ),
     )
     return {

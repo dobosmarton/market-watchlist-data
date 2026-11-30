@@ -8,7 +8,8 @@ MODEL (
 -- verdict: buy from buy_from, sell up to sell_to, hold between. Gates: a weakened thesis
 -- never gets buy, and without the thesis and at least one valuation part (history or peers)
 -- there is no verdict. coverage_pct is the share of the full weight the parts present carry.
--- action says the verdict in words for a company we hold and for one we do not.
+-- action says the verdict in words for a company we hold and for one we do not. buy_from
+-- and sell_to are the thresholds in use, logged with each score (score_log).
 WITH limits AS (
     SELECT
         50.0 AS neutral,          -- the score of a company whose parts average zero
@@ -87,7 +88,10 @@ SELECT
         ELSE 'no verdict yet'
     END AS action,
     r.reasons,
-    (SELECT max(date) FROM main.raw_prices) AS as_of
+    (SELECT max(date) FROM main.raw_prices) AS as_of,
+    l.buy_from,
+    l.sell_to
 FROM judged AS j
+CROSS JOIN limits AS l
 JOIN main.companies AS c USING (slug)
 LEFT JOIN reasons AS r USING (slug)

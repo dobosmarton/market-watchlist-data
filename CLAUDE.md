@@ -47,6 +47,10 @@
   in `marts.listing_multiples` and nowhere else: over a source's raw trailing amounts
   (`raw_listing_figures`, which keeps no ready-made ratios) or over figures typed in from a
   peer's report. An industry never mixes the two bases (`marts.peer_multiples`).
+- The score log (`score_log`, `score_part_log`, written by `run_refresh` after the marts
+  build) is history: never rewrite past days and never delete it with a company. Outcomes,
+  the track record and the backtest are derived in the marts. When what a part's points mean
+  changes, raise `scale_version` in `score_parts.sql`.
 - SQLMesh rewrites `concat_ws` so that one NULL part empties the whole string; build such
   text with `CASE ... ELSE '' END` parts instead.
 - `make_client` sends `sec_user_agent` (a name and email) to SEC hosts only; every other host

@@ -14,7 +14,7 @@ MODEL (
 --   long_term   the industry's structural trend over five to ten years
 --   hype        the market's mood around the industry: peak hype counts against
 -- A part without its data has no row; marts.scores re-weights the rest. metric names the
--- multiple behind the history and peers parts.
+-- multiple behind the history and peers parts; scale_version is logged with each part.
 WITH limits AS (
     SELECT
         0.30 AS thesis_weight,
@@ -27,7 +27,10 @@ WITH limits AS (
         25.0 AS history_step,       -- percentile points per score point (50th = 0)
         25.0 AS peers_step,         -- % from the peer median per score point
         0.5 AS broad_strength,      -- the aggregated average counts this much of the peers'
-        0.5 AS checks_strength      -- at most this much of a score point from the checks
+        0.5 AS checks_strength,     -- at most this much of a score point from the checks
+        -- raise it when what a part's points mean changes (a step, a cap, a mapping), so the
+        -- track record can tell logged scores on different scales apart
+        1 AS scale_version
 ),
 
 -- the scales: how many points each reading is worth
@@ -94,7 +97,8 @@ thesis AS (
             THEN printf('; of the checks judged, %d passed, %d partly and %d failed',
                 k.passed, k.partly, k.failed)
             ELSE '; no check has been judged yet' END
-        || '.' AS reason
+        || '.' AS reason,
+        l.scale_version
     FROM marts.research AS r
     CROSS JOIN limits AS l
     LEFT JOIN view_points AS v USING (view)
@@ -125,7 +129,8 @@ history AS (
             AS score,
         printf('%s of %.1f is higher than in %.0f%% of the months since %s',
             n.label, h.current, h.percentile, strftime(h.since, '%b %Y'))
-        || printf(' (its usual range %.1f to %.1f).', h.low, h.high) AS reason
+        || printf(' (its usual range %.1f to %.1f).', h.low, h.high) AS reason,
+        l.scale_version
     FROM history_metric AS m
     JOIN marts.own_valuation AS h USING (slug, metric)
     JOIN labels AS n USING (metric)
@@ -157,7 +162,8 @@ peers AS (
                     ELSE '; too few peers with figures'
                 END
         END
-        || '.' AS reason
+        || '.' AS reason,
+        l.scale_version
     FROM marts.peer_valuation AS v
     JOIN labels AS n USING (metric)
     CROSS JOIN limits AS l
@@ -171,7 +177,8 @@ long_term AS (
         p.points AS score,
         printf('%s: %s (reviewed %s). ', i.name, replace(i.long_term_level, '_', ' '),
             strftime(i.long_term_reviewed, '%-d %b %Y'))
-        || i.long_term_summary AS reason
+        || i.long_term_summary AS reason,
+        l.scale_version
     FROM industry AS i
     JOIN trend_points AS p ON p.level = i.long_term_level
     CROSS JOIN limits AS l
@@ -183,7 +190,8 @@ hype AS (
         p.points AS score,
         printf('%s: %s (reviewed %s). ', i.name, replace(i.hype_level, '_', ' '),
             strftime(i.hype_reviewed, '%-d %b %Y'))
-        || i.hype_summary AS reason
+        || i.hype_summary AS reason,
+        l.scale_version
     FROM industry AS i
     JOIN hype_points AS p ON p.level = i.hype_level
     CROSS JOIN limits AS l
