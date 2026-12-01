@@ -39,6 +39,8 @@
   for the past and for today alike, so today's value differs from `valuation` (TTM where
   10-Qs exist). Yahoo's monthly closes are on today's share basis; `marts.share_basis` brings
   older filed share counts onto it. `Job.HISTORY` replaces a company's closes and splits whole.
+  A month's close is its last daily close (`month_ends`), never Yahoo's monthly bar, which
+  can miss the month's last trading day for a day or two after the month ends.
 - The decision score (`marts.score_parts`, `marts.scores`) only compares a company with its
   own history, its own industry's peers or our readings of that industry; never add a part
   that compares it with the watchlist's other companies. Industry files

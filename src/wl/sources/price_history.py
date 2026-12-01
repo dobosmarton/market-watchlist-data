@@ -1,9 +1,11 @@
 """Long price history from Yahoo: a close per month and the splits, for multiples over time.
 
-Yahoo's closes are adjusted for every later split, so the whole history is on today's share
-basis; the splits say how to bring older share counts onto it (``marts.share_basis``). The
-adjusted close also counts dividends, so it measures what holding a share returned: the
-track record compares a company with its peers and the benchmark index on it.
+A month's close is its last trading day's, taken from daily bars: just after a month ends,
+Yahoo's monthly bar can still close on the day before. Yahoo's closes are adjusted for every
+later split, so the whole history is on today's share basis; the splits say how to bring
+older share counts onto it (``marts.share_basis``). The adjusted close also counts
+dividends, so it measures what holding a share returned: the track record compares a
+company with its peers and the benchmark index on it.
 Unofficial and for personal use, like the daily prices. Needs the ``yahoo`` extra.
 """
 
@@ -13,6 +15,7 @@ import calendar
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from operator import attrgetter
 from typing import TYPE_CHECKING, Any, cast
 
 from wl.models import MarketClose, MonthlyClose, PriceHistory, Split
@@ -30,8 +33,8 @@ SOURCE = "yahoo"
 
 
 @dataclass(frozen=True, slots=True)
-class Month:
-    """A month's closes as Yahoo gives them, dated by any day of the month."""
+class TradingDay:
+    """A day's close, always a positive number, and its close with dividends, if Yahoo has it."""
 
     day: date
     close: float
@@ -40,9 +43,9 @@ class Month:
 
 @dataclass(frozen=True, slots=True)
 class Monthly:
-    """What one Yahoo request returns: the months, the splits and the quote currency."""
+    """What one Yahoo request returns: each month's last trading day, the splits, the currency."""
 
-    months: list[Month]
+    months: list[TradingDay]
     splits: list[tuple[date, float]]
     ccy: str | None
 
@@ -71,14 +74,13 @@ def fetch_market_closes(symbol: str, kind: MarketKind, window: DateRange) -> lis
 
 def parse_history(
     company: Company,
-    months: Iterable[Month],
+    months: Iterable[TradingDay],
     splits: Iterable[tuple[date, float]],
     window: DateRange,
 ) -> PriceHistory:
-    """Build the history from the months and the (day, ratio) splits.
+    """Build the history from each month's last trading day and the (day, ratio) splits.
 
-    The month the window ends in is still running, so it is left out; a close that is not a
-    positive number (a month without trading) is skipped.
+    The month the window ends in is still running, so it is left out.
     """
     slug, ccy = company.slug, company.listing.ccy
 
@@ -98,7 +100,7 @@ def parse_history(
 
 
 def parse_market_closes(
-    symbol: str, kind: MarketKind, ccy: str, months: Iterable[Month], window: DateRange
+    symbol: str, kind: MarketKind, ccy: str, months: Iterable[TradingDay], window: DateRange
 ) -> list[MarketClose]:
     """Keep the finished months that have an adjusted close."""
     return [
@@ -111,18 +113,22 @@ def parse_market_closes(
     ]  # fmt: skip
 
 
-def _finished(months: Iterable[Month], window: DateRange) -> list[Month]:
-    """Drop the month the window ends in (still running) and months without a close."""
+def month_ends(days: Iterable[TradingDay]) -> list[TradingDay]:
+    """Each month's last trading day, oldest month first."""
+    in_order = sorted(days, key=attrgetter("day"))
+    last_of_month = {(day.day.year, day.day.month): day for day in in_order}  # later days win
+
+    return list(last_of_month.values())
+
+
+def _finished(months: Iterable[TradingDay], window: DateRange) -> list[TradingDay]:
+    """Drop the month the window ends in: it is still running."""
     running = (window.end.year, window.end.month)
-    return [
-        month
-        for month in months
-        if (month.day.year, month.day.month) != running and month.close > 0
-    ]
+    return [month for month in months if (month.day.year, month.day.month) != running]
 
 
 def _fetch_monthly(symbol: str, window: DateRange) -> Monthly:
-    """Fetch a symbol's monthly closes, its splits and its currency in one request."""
+    """Fetch a symbol's daily closes, its splits and its currency; keep each month's last."""
     try:
         import yfinance as yf  # noqa: PLC0415  (optional dependency)
         from yfinance.exceptions import YFException  # noqa: PLC0415
@@ -136,7 +142,7 @@ def _fetch_monthly(symbol: str, window: DateRange) -> Monthly:
         frame: Any = ticker.history(
             start=window.start.isoformat(),
             end=window.end.isoformat(),
-            interval="1mo",
+            interval="1d",
             auto_adjust=False,
         )
         splits: Any = ticker.splits
@@ -145,19 +151,33 @@ def _fetch_monthly(symbol: str, window: DateRange) -> Monthly:
         msg = f"Yahoo price history for {symbol}: {exc}"
         raise ProviderError(msg) from exc
 
-    months = [
-        Month(day=stamp.date(), close=float(row["Close"]), adj_close=_adjusted(row))
-        for stamp, row in frame.iterrows()
-    ]
+    months = month_ends(_trading_days(frame))
+    if not months:  # writing nothing would replace the history stored before
+        msg = f"Yahoo gives no prices for {symbol} (wrong symbol, or a failed request: try again)"
+        raise ProviderError(msg)
+
     ratios = [(stamp.date(), float(ratio)) for stamp, ratio in splits.items()]
     return Monthly(months=months, splits=ratios, ccy=quote_currency(metadata))
 
 
-def _adjusted(row: Any) -> float | None:  # noqa: ANN401  (a pandas row)
-    value: object = row.get("Adj Close")
-    if not isinstance(value, int | float):
+def _trading_days(frame: Any) -> list[TradingDay]:  # noqa: ANN401  (a pandas frame)
+    """Read the frame's rows as trading days; a day without a close (NaN from Yahoo) is none."""
+    rows = (
+        (stamp.date(), _number(row.get("Close")), _number(row.get("Adj Close")))
+        for stamp, row in frame.iterrows()
+    )
+    return [
+        TradingDay(day=day, close=close, adj_close=adj_close)
+        for day, close, adj_close in rows
+        if close is not None and close > 0
+    ]
+
+
+def _number(value: object) -> float | None:
+    """Read a value from a Yahoo frame as a float: None when missing or not a number (NaN)."""
+    if not isinstance(value, int | float) or math.isnan(value):
         return None
-    return None if math.isnan(value) else float(value)
+    return float(value)
 
 
 def quote_currency(metadata: object) -> str | None:

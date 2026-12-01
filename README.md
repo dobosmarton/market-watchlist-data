@@ -400,7 +400,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | US prices | Twelve Data `time_series` | US listings | free API key (8 req/min, 800/day) |
 | European prices | Yahoo via yfinance (`yahoo` extra) | any exchange Yahoo covers | none; unofficial, personal use |
 | Results and dividend dates | Yahoo's calendar via yfinance (`yahoo` extra) | any company with a Yahoo symbol; estimates | none; unofficial, personal use |
-| Monthly closes and splits | Yahoo via yfinance (`yahoo` extra) | any company with a Yahoo symbol, ten years back | none; unofficial, personal use |
+| Monthly closes and splits | Yahoo via yfinance (`yahoo` extra): each month's last daily close | any company with a Yahoo symbol, ten years back | none; unofficial, personal use |
 | Peer figures | Yahoo via yfinance (`yahoo` extra): raw amounts only | any listed company with a Yahoo symbol | none; unofficial, personal use |
 | Industry averages | Aswath Damodaran, NYU Stern: regional industry tables (`benchmarks` extra) | about 95 industries in 8 regions, yearly | none; credit requested |
 | Industries | `industries/<key>.yaml`, written by you | the industries you define | none |

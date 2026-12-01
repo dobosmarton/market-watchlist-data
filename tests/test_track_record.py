@@ -19,7 +19,7 @@ from wl.models import (
 )
 from wl.pipeline import Job, MarketClosesJob
 from wl.sources.base import ProviderError
-from wl.sources.price_history import Month, parse_market_closes, quote_currency
+from wl.sources.price_history import TradingDay, parse_market_closes, quote_currency
 
 from .conftest import fiscal_year, with_industry, with_notes
 
@@ -147,8 +147,8 @@ def test_a_company_that_leaves_keeps_its_log(loaded: Store) -> None:
 # ---------------------------------------------------------------- monthly closes of peers and index
 def test_market_closes_keep_finished_months_with_an_adjusted_close() -> None:
     window = DateRange(date(2016, 11, 30), date(2026, 11, 28))
-    months = [Month(date(2026, 9, 1), 10.0, 9.5), Month(date(2026, 10, 1), 11.0, None),
-              Month(date(2026, 11, 1), 12.0, 12.0)]  # fmt: skip
+    months = [TradingDay(date(2026, 9, 1), 10.0, 9.5), TradingDay(date(2026, 10, 1), 11.0, None),
+              TradingDay(date(2026, 11, 1), 12.0, 12.0)]  # fmt: skip
 
     found = parse_market_closes("WID.DE", "peer", "EUR", months, window)
 

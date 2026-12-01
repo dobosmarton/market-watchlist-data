@@ -1,17 +1,23 @@
 from __future__ import annotations
 
+import math
 from datetime import date
-from typing import TYPE_CHECKING
+from types import MappingProxyType
+from typing import TYPE_CHECKING, ClassVar
 
+import pandas as pd
 import pytest
 
 from wl.models import DateRange, FxRate, MonthlyClose, PriceHistory, Split
 from wl.pipeline import HistoryJob, Job, RunReport
-from wl.sources.price_history import Month, parse_history
+from wl.sources.base import ProviderError
+from wl.sources.price_history import TradingDay, YahooHistoryProvider, month_ends, parse_history
 
 from .conftest import acme_facts, fiscal_year, make_company
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from wl.config import Watchlist
     from wl.store import Row, Store
 
@@ -48,16 +54,75 @@ def own(store: Store, metric: str) -> Row:
 
 
 # ---------------------------------------------------------------- the source
+def test_a_month_closes_on_its_last_trading_day() -> None:
+    last_of_november = TradingDay(date(2026, 11, 30), 21.0, 20.5)  # a Monday
+    days = [
+        last_of_november,
+        TradingDay(date(2026, 11, 27), 20.0, 19.5),
+        TradingDay(date(2026, 12, 1), 22.0, 22.0),
+        TradingDay(date(2026, 10, 29), 18.0, None),
+    ]
+
+    found = month_ends(days)
+
+    assert [day.day for day in found] == [date(2026, 10, 29), date(2026, 11, 30), date(2026, 12, 1)]
+
+
+class _DailyTicker:
+    """Stands in for yfinance's Ticker: daily closes, no splits, quoted in USD."""
+
+    days: ClassVar[tuple[tuple[str, float], ...]] = (
+        ("2026-10-29", 18.0), ("2026-10-30", math.nan), ("2026-11-02", 20.0),
+    )  # fmt: skip
+    history_metadata: ClassVar[Mapping[str, str]] = MappingProxyType({"currency": "USD"})
+
+    def __init__(self, symbol: str) -> None:
+        self.symbol = symbol
+        self.splits = pd.Series([], index=pd.DatetimeIndex([]), dtype=float)
+
+    def history(self, **_: object) -> pd.DataFrame:
+        index = pd.DatetimeIndex([day for day, _ in self.days], tz="America/New_York")
+        closes = [close for _, close in self.days]
+        return pd.DataFrame({"Close": closes, "Adj Close": closes}, index=index)
+
+
+def test_the_provider_keeps_each_finished_months_last_daily_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import yfinance  # noqa: PLC0415
+
+    monkeypatch.setattr(yfinance, "Ticker", _DailyTicker)
+
+    (found,) = YahooHistoryProvider(WINDOW).fetch(make_company())
+
+    # 30 Oct has no close, so October closes on the 29th; November is still running
+    assert [(c.date, c.close) for c in found.closes] == [(date(2026, 10, 31), 18.0)]
+
+
+def test_no_prices_from_yahoo_is_a_failure_not_an_empty_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import yfinance  # noqa: PLC0415
+
+    class Empty(_DailyTicker):
+        days: ClassVar[tuple[tuple[str, float], ...]] = ()
+
+    monkeypatch.setattr(yfinance, "Ticker", Empty)
+
+    with pytest.raises(ProviderError, match="no prices for ACME"):
+        YahooHistoryProvider(WINDOW).fetch(make_company())
+
+
 def test_history_keeps_finished_months_dated_by_their_last_day() -> None:
-    months = [Month(date(2024, 2, 1), 40.0, 42.0), Month(date(2026, 10, 1), 50.0, None),
-              Month(date(2026, 11, 1), 55.0, 55.0), Month(date(2025, 6, 1), 0.0, None)]  # fmt: skip
+    months = [TradingDay(date(2024, 2, 1), 40.0, 42.0), TradingDay(date(2026, 10, 1), 50.0, None),
+              TradingDay(date(2026, 11, 1), 55.0, 55.0)]  # fmt: skip
     splits = [(date(2022, 9, 14), 3.0), (date(2010, 1, 4), 2.0)]
 
     found = parse_history(make_company(), months, splits, WINDOW)
 
     assert [(c.date, c.close, c.adj_close, c.ccy) for c in found.closes] == [
         (date(2024, 2, 29), 40.0, 42.0, "USD"),
-        (date(2026, 10, 31), 50.0, None, "USD"),  # November is still running; zero is no close
+        (date(2026, 10, 31), 50.0, None, "USD"),  # November is still running
     ]
     assert [(s.date, s.ratio) for s in found.splits] == [(date(2022, 9, 14), 3.0)]
 
