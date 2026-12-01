@@ -31,9 +31,10 @@ if TYPE_CHECKING:
 FY = date(2025, 12, 31)
 QUARTERS = (date(2025, 12, 31), date(2026, 3, 31), date(2026, 6, 30), date(2026, 9, 30))
 AS_REPORTED = "Total Operating Income As Reported"
+DEPRECIATION = "Reconciled Depreciation"
 CONCEPT_OF = MappingProxyType({
     "Total Revenue": "revenue", AS_REPORTED: "op_income", "Operating Income": "op_income",
-    "Net Income": "net_income",
+    "Net Income": "net_income", DEPRECIATION: "dna",
 })  # fmt: skip
 
 
@@ -295,6 +296,34 @@ def test_the_margin_is_the_fiscal_years_unless_revenue_and_operating_income_are_
 ) -> None:
     row = trailing(with_euro_co(listed, op_income=5e8))  # neither Yahoo line agrees
     assert (row["revenue"], row["op_income"], row["op_margin_pct"]) == (4.4e9, 5e8, 12.5)
+
+
+def filed_dna(value: float) -> Fact:
+    """Build euro-co's filed D&A for fiscal 2025."""
+    (revenue, *_) = esef_year()
+    return revenue.model_copy(update={"tag": "DepreciationAndAmortisationExpense", "value": value})
+
+
+def yahoo_dna(fiscal_year: float) -> list[StatementFigure]:
+    """Build Yahoo's D&A: 220m over the four quarters, and the fiscal year's as given."""
+    quarters = zip(QUARTERS, (5e7, 5e7, 6e7, 6e7), strict=True)
+    return [
+        *(figure(EURO_CO, DEPRECIATION, 3, end, value) for end, value in quarters),
+        figure(EURO_CO, DEPRECIATION, 12, FY, fiscal_year),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("yahoo_fiscal_year", "ebitda"),
+    [(2e8, 4.6e8 + 2.2e8), (2.5e8, 4e8 + 2e8)],
+    ids=["its D&A agrees: trailing", "its D&A differs: the fiscal year's"],
+)
+def test_ebitda_is_trailing_when_yahoos_depreciation_agrees_with_the_report(
+    listed: Store, yahoo_fiscal_year: float, ebitda: float
+) -> None:
+    listed.replace_facts("euro-co", [*esef_year(), filed_dna(2e8)])
+    listed.replace_statement_figures("euro-co", [*statements(), *yahoo_dna(yahoo_fiscal_year)])
+    assert one(listed, "SELECT ebitda FROM fin_ttm WHERE slug = 'euro-co'") == (ebitda,)
 
 
 def test_nothing_is_trailing_when_revenue_disagrees_with_the_report(listed: Store) -> None:

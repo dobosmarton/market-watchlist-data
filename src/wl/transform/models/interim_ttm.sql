@@ -19,7 +19,7 @@ WITH limits AS (
                                       -- the source gives years to date, not quarters)
 ),
 latest_fy AS (
-    SELECT slug, period_end, revenue, op_income, net_income FROM marts.fin_annual
+    SELECT slug, period_end, revenue, op_income, net_income, dna FROM marts.fin_annual
     QUALIFY row_number() OVER (PARTITION BY slug ORDER BY period_end DESC) = 1
 ),
 filed AS (
@@ -28,6 +28,8 @@ filed AS (
     SELECT slug, period_end, 'op_income', op_income FROM latest_fy
     UNION ALL
     SELECT slug, period_end, 'net_income', net_income FROM latest_fy
+    UNION ALL
+    SELECT slug, period_end, 'dna', dna FROM latest_fy
 ),
 quarters AS (
     -- each line's quarters, newest first, with the days since the quarter before

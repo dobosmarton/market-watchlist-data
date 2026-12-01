@@ -409,7 +409,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | European prices | Yahoo via yfinance (`yahoo` extra) | any exchange Yahoo covers | none; unofficial, personal use |
 | Results and dividend dates | Yahoo's calendar via yfinance (`yahoo` extra) | any company with a Yahoo symbol; estimates | none; unofficial, personal use |
 | Monthly closes and splits | Yahoo via yfinance (`yahoo` extra): each month's last daily close | any company with a Yahoo symbol, ten years back | none; unofficial, personal use |
-| Quarterly income statements | Yahoo via yfinance (`yahoo` extra): revenue, operating income, net income, per quarter and fiscal year | companies that file no 10-Qs; used only where Yahoo's fiscal year agrees with the annual report | none; unofficial, personal use |
+| Quarterly income statements | Yahoo via yfinance (`yahoo` extra): revenue, operating income, net income and D&A, per quarter and fiscal year | companies that file no 10-Qs; used only where Yahoo's fiscal year agrees with the annual report | none; unofficial, personal use |
 | Peer figures | Yahoo via yfinance (`yahoo` extra): raw amounts only | any listed company with a Yahoo symbol | none; unofficial, personal use |
 | Industry averages | Aswath Damodaran, NYU Stern: regional industry tables (`benchmarks` extra) | about 95 industries in 8 regions, yearly | none; credit requested |
 | Industries | `industries/<key>.yaml`, written by you | the industries you define | none |
@@ -536,11 +536,12 @@ and the price providers. What remains worth knowing:
   for companies that file 10-Qs, and for the others where Yahoo's last four quarters can be
   trusted: Yahoo defines some lines its own way, so a line is used only when Yahoo's figure
   for the latest fiscal year is within 1% of the annual report's (`interim_ttm` says why one
-  is not). Yahoo gives revenue, operating income and net income; cash flow and the balance
-  sheet stay the annual report's. Everyone else is valued on the last annual report
+  is not). Yahoo gives revenue, operating income, net income and D&A; cash flow and the
+  balance sheet stay the annual report's. Everyone else is valued on the last annual report
   (`basis = annual`). Within a TTM row, a figure without a trailing value keeps its annual
-  value, `ttm_figures` lists the trailing ones, and the operating margin is trailing only
-  when revenue and operating income both are. Yahoo's quarters never reach the decision
+  value and `ttm_figures` lists the trailing ones. The operating margin, EBITDA and free
+  cash flow never mix periods: each is trailing only when all its parts are, and the fiscal
+  year's otherwise. Yahoo's quarters never reach the decision
   score: the multiples' history and the peer comparison use the reported figures.
 - **Insider trades**: the first `refresh insiders` fetches a year of Form 4s, one request
   each at most ten a second (about two minutes for 300); later runs fetch only new ones. An

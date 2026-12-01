@@ -15,7 +15,17 @@ from wl.pipeline import CompanyJob, FxJob, Job, RunReport, build_jobs
 from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.store import Store
 
-from .conftest import H1_2025, acme_facts, half_year, make_company, manual_fact, one, us_fact
+from .conftest import (
+    H1_2024,
+    H1_2025,
+    acme_facts,
+    half_year,
+    make_company,
+    manual_fact,
+    one,
+    quarterly_fact,
+    us_fact,
+)
 
 _IN_2025 = date(2025, 6, 1)  # the fixtures' FY2024 is the latest year a report is due for
 
@@ -185,6 +195,55 @@ def test_ttm_keeps_the_annual_value_without_last_years_comparative(loaded: Store
         loaded, "SELECT basis, period_end, revenue, net_income FROM fin_ttm WHERE slug = 'acme'"
     )
     assert (basis, period_end, revenue, net_income) == ("annual", date(2024, 12, 31), 2e9, 1.4e8)
+
+
+def first_halves(tag: str, this_year: float, last_year: float) -> list[Fact]:
+    """Build a flow's first half of 2025 and its comparative, as ACME's 10-Q gives them."""
+    return [
+        quarterly_fact(tag, this_year, start=H1_2025[0], end=H1_2025[1]),
+        quarterly_fact(tag, last_year, start=H1_2024[0], end=H1_2024[1]),
+    ]
+
+
+OP_INCOME_UP_50M = first_halves("OperatingIncomeLoss", 1.5e8, 1e8)
+DNA_UP_10M = first_halves("DepreciationDepletionAndAmortization", 6e7, 5e7)
+CFO_UP_100M = first_halves("NetCashProvidedByUsedInOperatingActivities", 3e8, 2e8)
+CAPEX_UP_10M = first_halves("PaymentsToAcquirePropertyPlantAndEquipment", 6e7, 5e7)
+
+
+DEPRECIATION_UP_20M = first_halves("Depreciation", 7e7, 5e7)
+AMORTISATION_UP_5M = first_halves("AmortizationOfIntangibleAssets", 1.5e7, 1e7)
+
+
+@pytest.mark.parametrize(
+    ("interim", "ebitda"),
+    [
+        (OP_INCOME_UP_50M, 3e8),
+        ([*OP_INCOME_UP_50M, *DNA_UP_10M], 3.6e8),
+        ([*OP_INCOME_UP_50M, *DEPRECIATION_UP_20M, *AMORTISATION_UP_5M], 3.75e8),
+    ],
+    ids=["only operating income trailing", "both parts trailing", "D&A tagged as two lines"],
+)
+def test_ebitda_is_the_fiscal_years_unless_all_its_parts_are_trailing(
+    loaded: Store, interim: list[Fact], ebitda: float
+) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), *interim])
+    assert one(loaded, "SELECT op_income, ebitda FROM fin_ttm WHERE slug = 'acme'") == (
+        2.5e8,
+        ebitda,
+    )
+
+
+@pytest.mark.parametrize(
+    ("interim", "fcf"),
+    [(CFO_UP_100M, 4e8), ([*CFO_UP_100M, *CAPEX_UP_10M], 4.9e8)],
+    ids=["only operating cash flow trailing", "both parts trailing"],
+)
+def test_free_cash_flow_is_the_fiscal_years_unless_all_its_parts_are_trailing(
+    loaded: Store, interim: list[Fact], fcf: float
+) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), *interim])
+    assert one(loaded, "SELECT cfo, fcf FROM fin_ttm WHERE slug = 'acme'") == (6e8, fcf)
 
 
 def test_companies_without_quarterlies_are_valued_on_the_annual_report(loaded: Store) -> None:

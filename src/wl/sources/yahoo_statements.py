@@ -1,4 +1,4 @@
-"""A company's quarterly and fiscal-year income statements from Yahoo: revenue, profit.
+"""A company's quarterly and fiscal-year income statements from Yahoo: revenue, profit, D&A.
 
 They give trailing twelve months to companies that file no quarterly reports in a form we
 read (ESEF and 20-F filers). Yahoo's figures are unofficial and its line definitions differ
@@ -25,17 +25,24 @@ if TYPE_CHECKING:
 SOURCE = "yahoo"
 
 type Line = Literal[
-    "Total Revenue", "Total Operating Income As Reported", "Operating Income", "Net Income"
+    "Total Revenue",
+    "Total Operating Income As Reported",
+    "Operating Income",
+    "Net Income",
+    "Reconciled Depreciation",
+    "Depreciation And Amortization In Income Statement",
 ]
 type Months = Literal[3, 12]
 
-# Yahoo's lines and the concept each gives; operating income has two candidates, and
-# marts.interim_ttm keeps the one that agrees with the report
+# Yahoo's lines and the concept each gives; operating income and depreciation have two
+# candidates each, and marts.interim_ttm keeps the one that agrees with the report
 _CONCEPT_OF: Mapping[Line, StatementConcept] = {
     "Total Revenue": "revenue",
     "Total Operating Income As Reported": "op_income",
     "Operating Income": "op_income",
     "Net Income": "net_income",
+    "Reconciled Depreciation": "dna",
+    "Depreciation And Amortization In Income Statement": "dna",
 }
 
 

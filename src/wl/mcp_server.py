@@ -64,7 +64,7 @@ TABLES = {
     "quarters, trusted only when Yahoo's fiscal year agrees with the filed one (gap_pct); "
     "problem says why a line is not used",
     "raw_statement_figures": "Yahoo's quarterly (months 3) and fiscal-year (months 12) "
-    "revenue, operating income and net income, per line (tag); reporting currency",
+    "revenue, operating income, net income and D&A, per line (tag); reporting currency",
     "fin_gaps": "companies whose latest fiscal year misses concepts (missing is a list)",
     "valuation": "one row per company: ratios on fin_ttm; money in the reporting currency "
     "except price and market_cap_quote (quote currency) and market_cap_eur (EUR); full units",

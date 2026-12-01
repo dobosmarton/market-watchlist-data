@@ -284,7 +284,7 @@ class ListingFigures(_Record):
     source: str
 
 
-type StatementConcept = Literal["revenue", "op_income", "net_income"]
+type StatementConcept = Literal["revenue", "op_income", "net_income", "dna"]
 
 
 class StatementFigure(_Record):

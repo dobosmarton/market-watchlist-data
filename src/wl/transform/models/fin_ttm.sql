@@ -6,12 +6,14 @@ MODEL (
 -- One row per company: trailing twelve months where interim figures allow it, otherwise the
 -- latest fiscal year (basis = 'annual').
 -- Filed 10-Qs or typed interim periods: last fiscal year + this year to date - the same
--- period a year earlier. A company with neither takes the trusted lines of a data source's last four quarters
--- (marts.interim_ttm: revenue, operating income, net income); the two never mix.
+-- period a year earlier. A company with neither takes the trusted lines of a data source's
+-- last four quarters (marts.interim_ttm: revenue, operating income, net income, D&A); the
+-- two never mix.
 -- A flow with no trailing figure keeps its annual value; ttm_figures lists the ones that are
--- trailing, and ttm_source says where they come from (null when none is). The balance sheet
--- and the diluted share count come from the latest interim period, falling back to the
--- annual report.
+-- trailing, and ttm_source says where they come from (null when none is). The margin, EBITDA
+-- and free cash flow are trailing only when all their parts are, else the fiscal year's.
+-- The balance sheet and the diluted share count come from the latest interim period,
+-- falling back to the annual report.
 WITH latest_fy AS (
     SELECT * FROM marts.fin_annual
     QUALIFY row_number() OVER (PARTITION BY slug ORDER BY period_end DESC) = 1
@@ -52,7 +54,8 @@ prior_ytd AS (
         ORDER BY abs(date_diff('day', p.period_end + INTERVAL 1 YEAR, t.period_end))
     ) = 1
 ),
-ytd_wide AS (
+ytd_change AS (
+    -- each flow's change on the same period a year earlier
     SELECT
         t.slug,
         max(t.period_end) AS ytd_end,
@@ -61,10 +64,20 @@ ytd_wide AS (
         max(t.value - p.value) FILTER (WHERE t.concept = 'net_income') AS net_income,
         max(t.value - p.value) FILTER (WHERE t.concept = 'cfo') AS cfo,
         max(t.value - p.value) FILTER (WHERE t.concept = 'capex') AS capex,
-        max(t.value - p.value) FILTER (WHERE t.concept = 'dna') AS dna
+        max(t.value - p.value) FILTER (WHERE t.concept = 'dna') AS dna_reported,
+        max(t.value - p.value) FILTER (WHERE t.concept = 'dep_ppe') AS dep_ppe,
+        max(t.value - p.value) FILTER (WHERE t.concept = 'dep_rou') AS dep_rou,
+        max(t.value - p.value) FILTER (WHERE t.concept = 'amort') AS amort
     FROM ytd AS t
     JOIN prior_ytd AS p USING (slug, concept)
     GROUP BY t.slug
+),
+ytd_wide AS (
+    -- some filers tag depreciation and amortisation only as separate lines (as in fin_annual)
+    SELECT
+        * EXCLUDE (dna_reported, dep_ppe, dep_rou, amort),
+        coalesce(dna_reported, dep_ppe + coalesce(dep_rou, 0) + coalesce(amort, 0)) AS dna
+    FROM ytd_change
 ),
 newest_quarter AS (
     SELECT q.slug, max(q.period_end) AS period_end
@@ -107,7 +120,8 @@ sourced AS (
         max(period_end) AS period_end,
         max(value) FILTER (WHERE concept = 'revenue') AS revenue,
         max(value) FILTER (WHERE concept = 'op_income') AS op_income,
-        max(value) FILTER (WHERE concept = 'net_income') AS net_income
+        max(value) FILTER (WHERE concept = 'net_income') AS net_income,
+        max(value) FILTER (WHERE concept = 'dna') AS dna
     FROM sourced_lines
     GROUP BY slug
 ),
@@ -122,7 +136,7 @@ trailing_flows AS (
         coalesce(y.net_income + w.net_income, i.net_income) AS net_income,
         y.cfo + w.cfo AS cfo,
         y.capex + w.capex AS capex,
-        y.dna + w.dna AS dna
+        coalesce(y.dna + w.dna, i.dna) AS dna
     FROM latest_fy AS y
     LEFT JOIN ytd_wide AS w USING (slug)
     LEFT JOIN sourced AS i USING (slug)
@@ -144,12 +158,19 @@ combined AS (
         coalesce(coalesce(b.debt_total, b.debt_noncurrent + coalesce(b.debt_current, 0)), y.debt)
             AS debt,
         coalesce(b.shares_diluted, y.shares_diluted) AS shares_diluted,
-        -- a margin over two different periods means nothing: both parts trailing, or neither
+        -- a figure worked out from two others never mixes periods: all its parts trailing, or
+        -- the fiscal year's figure
         CASE
             WHEN t.revenue IS NOT NULL AND t.op_income IS NOT NULL
                 THEN t.op_income / nullif(t.revenue, 0) * 100
-            ELSE y.op_income / nullif(y.revenue, 0) * 100
+            ELSE y.op_margin_pct
         END AS op_margin_pct,
+        CASE WHEN t.cfo IS NOT NULL AND t.capex IS NOT NULL THEN t.cfo - t.capex ELSE y.fcf END
+            AS fcf,
+        CASE
+            WHEN t.op_income IS NOT NULL AND t.dna IS NOT NULL THEN t.op_income + t.dna
+            ELSE y.ebitda
+        END AS ebitda,
         coalesce(t.source, 'filed') AS ttm_source,
         list_filter([
             CASE WHEN t.revenue IS NOT NULL THEN 'revenue' END,
@@ -182,8 +203,8 @@ SELECT
     debt,
     shares_diluted,
     op_margin_pct,
-    cfo - capex AS fcf,
-    op_income + dna AS ebitda,
+    fcf,
+    ebitda,
     CASE WHEN len(ttm_figures) > 0 THEN ttm_source END AS ttm_source,
     ttm_figures
 FROM combined

@@ -96,10 +96,14 @@ TAGS: dict[Concept, list[tuple[str, str]]] = {
             "DepreciationAmortisationAndImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss",
         ),
     ],
-    # Parts of D&A for filers that tag no total; fin_annual sums them only then.
-    Concept.DEPRECIATION_PPE: [("ifrs-full", "DepreciationPropertyPlantAndEquipment")],
+    # Parts of D&A for filers that tag no total; fin_annual and fin_ttm sum them only then.
+    Concept.DEPRECIATION_PPE: [
+        ("us-gaap", "Depreciation"),
+        ("ifrs-full", "DepreciationPropertyPlantAndEquipment"),
+    ],
     Concept.DEPRECIATION_ROU: [("ifrs-full", "DepreciationRightofuseAssets")],
     Concept.AMORTISATION: [
+        ("us-gaap", "AmortizationOfIntangibleAssets"),
         ("ifrs-full", "AmortisationExpense"),
         ("ifrs-full", "AmortisationIntangibleAssetsOtherThanGoodwill"),
     ],
