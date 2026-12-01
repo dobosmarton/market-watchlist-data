@@ -3,8 +3,8 @@ MODEL (
     kind VIEW
 );
 
--- Valuation on trailing-twelve-month figures where 10-Qs allow it, else the latest fiscal year
--- (marts.fin_ttm, see its basis column). Market cap uses the latest diluted weighted shares,
+-- Valuation on trailing-twelve-month figures where interim figures allow it, else the latest
+-- fiscal year (marts.fin_ttm, see its basis, ttm_source and ttm_figures columns). Market cap uses the latest diluted weighted shares,
 -- with the price converted to the reporting currency with ECB rates (EUR cross);
 -- market_cap_eur puts every company in EUR so sizes compare across currencies.
 -- Companies without borrowings usually tag no debt at all, so missing debt counts as zero once
@@ -16,7 +16,7 @@ WITH priced AS (
         -- price converted from quote to reporting currency: price * EUR->rep / EUR->quote
         s.price * fr.eur_rate / fq.eur_rate AS price_rep,
         s.price / fq.eur_rate AS price_eur,
-        y.basis, y.period_end AS fin_period_end,
+        y.basis, y.period_end AS fin_period_end, y.ttm_source,
         y.revenue, y.op_income, y.net_income, y.fcf, y.ebitda,
         y.cash, y.debt, y.shares_diluted, y.op_margin_pct,
         y.debt IS NOT NULL AS debt_reported,

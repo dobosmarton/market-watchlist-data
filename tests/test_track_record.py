@@ -19,7 +19,8 @@ from wl.models import (
 )
 from wl.pipeline import Job, MarketClosesJob
 from wl.sources.base import ProviderError
-from wl.sources.price_history import TradingDay, parse_market_closes, quote_currency
+from wl.sources.price_history import TradingDay, parse_market_closes
+from wl.sources.yahoo_figures import currency
 
 from .conftest import fiscal_year, with_industry, with_notes
 
@@ -158,11 +159,11 @@ def test_market_closes_keep_finished_months_with_an_adjusted_close() -> None:
 def test_the_quote_currency_is_read_from_a_mapping_that_is_not_a_dict() -> None:
     metadata = MappingProxyType({"currency": "GBp", "symbol": "SPX.L"})  # as yfinance's own
 
-    assert quote_currency(metadata) == "GBP"
+    assert currency(metadata, "currency") == "GBP"
 
 
 def test_without_metadata_there_is_no_quote_currency() -> None:
-    assert quote_currency(None) is None
+    assert currency(None, "currency") is None
 
 
 def test_the_market_job_reports_a_failing_symbol_and_goes_on(watchlist: Watchlist) -> None:

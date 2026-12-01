@@ -19,7 +19,8 @@ WITH limits AS (
         -20.0 AS drawdown_limit,        -- % at least this far below the 52-week high
         15.0 AS move_1m_limit,          -- % a month's return at least this large either way
         2.0 AS volume_limit,            -- the last 5 sessions' volume against the 50 before
-        -5.0 AS revenue_falling_limit,  -- % latest fiscal year against the one before
+        -5.0 AS revenue_falling_limit,  -- % latest fiscal year against the one before, and
+                                        -- the trailing twelve months against that year
         15.0 AS revenue_growing_limit,  -- %
         2.0 AS margin_change_limit,     -- points of operating margin change, either way
         100.0 AS margin_range_limit,    -- % margins beyond this (tiny revenue) are not compared
@@ -200,6 +201,39 @@ found AS (
     WHERE abs(op_margin_change_pp) >= margin_change_limit
         AND abs(op_margin_pct) <= margin_range_limit
         AND abs(op_margin_pct - op_margin_change_pp) <= margin_range_limit
+
+    -- the same two, for the trailing twelve months against the latest fiscal year: these move
+    -- after every quarter's results, the fiscal year's once a year
+    UNION ALL
+    SELECT
+        slug, ttm_end, 'fundamental',
+        CASE WHEN ttm_revenue_change_pct < 0 THEN 'revenue_falling' ELSE 'revenue_growing' END,
+        printf(
+            'Revenue over the twelve months to %s %+.1f%% against fiscal %d',
+            strftime(ttm_end, '%-d %b %Y'), ttm_revenue_change_pct, fiscal_year
+        ),
+        ttm_revenue_change_pct, TRUE,
+        CASE WHEN ttm_source = 'filed' THEN 'financials' ELSE ttm_source END, NULL
+    FROM f
+    WHERE ttm_revenue_change_pct <= revenue_falling_limit
+        OR ttm_revenue_change_pct >= revenue_growing_limit
+
+    UNION ALL
+    SELECT
+        slug, ttm_end, 'fundamental',
+        CASE WHEN ttm_op_margin_change_pp < 0 THEN 'margin_down' ELSE 'margin_up' END,
+        printf(
+            'Operating margin over the twelve months to %s %+.1f points against fiscal %d, '
+            || 'to %.1f%%',
+            strftime(ttm_end, '%-d %b %Y'), ttm_op_margin_change_pp, fiscal_year,
+            ttm_op_margin_pct
+        ),
+        ttm_op_margin_change_pp, TRUE,
+        CASE WHEN ttm_source = 'filed' THEN 'financials' ELSE ttm_source END, NULL
+    FROM f
+    WHERE abs(ttm_op_margin_change_pp) >= margin_change_limit
+        AND abs(ttm_op_margin_pct) <= margin_range_limit
+        AND abs(ttm_op_margin_pct - ttm_op_margin_change_pp) <= margin_range_limit
 
     UNION ALL
     SELECT

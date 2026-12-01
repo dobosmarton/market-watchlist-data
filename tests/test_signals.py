@@ -11,14 +11,7 @@ from wl.sources import edgar
 from .conftest import acme_facts, acme_prior_year, fixture_bytes
 
 if TYPE_CHECKING:
-    from wl.config import Watchlist
     from wl.store import Row, Store
-
-
-@pytest.fixture
-def listed(store: Store, watchlist: Watchlist) -> Store:
-    store.sync_companies(watchlist.companies)
-    return store
 
 
 def weekdays(count: int, start: date = date(2025, 6, 2)) -> list[date]:

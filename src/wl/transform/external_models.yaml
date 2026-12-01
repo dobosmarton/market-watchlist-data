@@ -20,6 +20,17 @@
     ccy: VARCHAR
     source: VARCHAR
     fetched_at: TIMESTAMP
+- name: main.raw_statement_figures
+  columns:
+    slug: VARCHAR
+    concept: VARCHAR
+    tag: VARCHAR
+    months: INTEGER
+    period_end: DATE
+    value: DOUBLE
+    ccy: VARCHAR
+    source: VARCHAR
+    fetched_at: TIMESTAMP
 - name: main.raw_facts
   columns:
     slug: VARCHAR

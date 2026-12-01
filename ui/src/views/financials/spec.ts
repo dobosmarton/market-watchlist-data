@@ -11,10 +11,26 @@ export interface Period {
 
 const MEASURES = ["Net income", "FCF"];
 
-/** The fiscal years, then the trailing twelve months when they are newer than the last year. */
+type Figure = "revenue" | "op_margin_pct" | "net_income" | "fcf";
+
+/** The fiscal years, then the trailing twelve months when they are newer than the last year.
+ *
+ * The TTM period shows only the figures that are trailing (`ttm_figures`): the others are the
+ * last fiscal year's, already drawn as that year. */
 export function periodsOf({ years, latest }: Financials): Period[] {
   const periods = years.map((year) => ({ ...year, label: String(year.fiscal_year) }));
-  return latest?.basis === "ttm" ? [...periods, { ...latest, label: "TTM" }] : periods;
+  if (latest?.basis !== "ttm") return periods;
+
+  const trailing = new Set(latest.ttm_figures);
+  const only = (figure: Figure) => (trailing.has(figure) ? latest[figure] : null);
+  const ttm = {
+    label: "TTM",
+    revenue: only("revenue"),
+    op_margin_pct: only("op_margin_pct"),
+    net_income: only("net_income"),
+    fcf: only("fcf"),
+  };
+  return [...periods, ttm];
 }
 
 function periodAxis(periods: Period[]) {

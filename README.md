@@ -48,8 +48,9 @@ exports/financials.json
 2. **Marts** (`wl build`, also run by `refresh` and `export`). SQLMesh builds the views in the
    `marts` schema. `fin_annual` picks one value per concept and fiscal year (year-long periods only,
    in the reporting currency) and derives debt, operating margin, free cash flow and EBITDA.
-   `fin_ttm` turns 10-Q filers' figures into trailing twelve months and keeps the latest fiscal
-   year for everyone else. `price_stats` holds the latest close and the 52-week range.
+   `fin_ttm` turns 10-Q filers' figures into trailing twelve months; companies that file none
+   take Yahoo's last four quarters where Yahoo's fiscal year agrees with the annual report
+   (`interim_ttm`), and keep the latest fiscal year otherwise. `price_stats` holds the latest close and the 52-week range.
    `valuation` joins `fin_ttm` to the latest price, converting between quote and reporting
    currency with ECB rates.
 3. **Export** (`wl export`) writes the marts out under the column names the dashboard expects.
@@ -84,6 +85,11 @@ but no full year to build trailing twelve months from, and an ESEF filer has not
 Keep its `sec` or `esef` source and type the missing years into `financials/<slug>.yaml` from
 the Form 10, prospectus or interim report. Refresh adds them to the filed figures, the 10-Qs
 then build TTM on top, and the first annual report takes over for the years it covers.
+
+A company whose interim reports no source reads (a half-year reporter Yahoo has no quarters
+for, say) can get trailing figures the same way: type its latest interim period and the same
+period a year earlier under `interim:` in `financials/<slug>.yaml` (see the example's
+comments). They count as its own interim figures, like 10-Qs, and never enter the annual ones.
 
 ### Research notes
 
@@ -210,7 +216,8 @@ weights should not change on them.
 **`exports/valuation.json`**, one row per company: latest price and date, 52-week low, high and
 position in the range, market cap (bn, quote currency), P/E, EV/EBITDA, FCF yield, net
 debt/EBITDA, operating margin, whether any debt was tagged (`debt_reported`), and the basis of
-the ratios: `ttm` or `annual`, with the end of the period they cover (`fin_period_end`).
+the ratios: `ttm` or `annual`, with the end of the period they cover (`fin_period_end`) and
+where trailing figures come from (`ttm_source`: `filed` 10-Qs or `yahoo` quarters).
 
 **`exports/financials.json`**, one row per company and fiscal year: revenue, operating income,
 operating margin, net income and free cash flow, in the reporting currency, scaled to bn or m
@@ -263,7 +270,8 @@ thing worth a look, computed from the stored data whenever the marts build.
   high or low (dated events); a drawdown of 20% or more, a monthly move of 15% or more, or
   volume twice its usual level (conditions as of the latest close);
 - fundamental: revenue down 5% or up 15%, or the operating margin moving by 2 points or more,
-  in the latest fiscal year;
+  in the latest fiscal year, and the same limits for the trailing twelve months against that
+  year (dated by the last quarter, so they can change after every results day);
 - insider: every open-market buy, and one person's open-market sales in a month once they
   reach €250k (US Form 4s, saying whether a 10b5-1 plan made them, and German directors'
   dealings from BaFin); Oslo and Nasdaq Nordic insider notices, without amounts;
@@ -296,8 +304,8 @@ in the `price_signals`, `fundamental_signals`, `insider_trades`, `calendar`, `re
 **Charts.** In Claude Desktop, `prices`, `financials` and `valuation` render as charts in the
 conversation, through [MCP Apps](https://modelcontextprotocol.io/specification/draft/extensions/apps):
 - a price line with 1M/3M/1Y ranges;
-- revenue bars with the operating margin, and net income against FCF, with a TTM bar for 10-Q
-  filers;
+- revenue bars with the operating margin, and net income against FCF, with a TTM bar showing
+  the figures that are trailing;
 - a sortable valuation table with one ratio drawn across all companies.
 
 For anything else ("P/E against FCF yield as a scatter"), Claude calls `chart`. The server runs
@@ -355,7 +363,7 @@ on a Mac and on a VPS.
 
 | Command | What it does |
 |---|---|
-| `wl refresh [all\|fx\|prices\|financials\|filings\|insiders\|calendar\|research\|trades\|history\|industries\|peers\|benchmarks]` | fetch data (`research`, `trades` and `industries` reload your files, `history` ten years of monthly closes (also of the peers and the benchmark index), `peers` Yahoo's figures for the peers, `benchmarks` the aggregated industry averages), then rebuild the marts |
+| `wl refresh [all\|fx\|prices\|financials\|statements\|filings\|insiders\|calendar\|research\|trades\|history\|industries\|peers\|benchmarks]` | fetch data (`statements` Yahoo's quarterly income statements for companies without 10-Qs, `research`, `trades` and `industries` reload your files, `history` ten years of monthly closes (also of the peers and the benchmark index), `peers` Yahoo's figures for the peers, `benchmarks` the aggregated industry averages), then rebuild the marts |
 | `wl export` | write the dashboard JSON files |
 | `wl mcp` | serve the data to Claude over MCP (stdio) |
 | `wl gaps` | concepts missing from each company's latest fiscal year, and years out of date |
@@ -401,13 +409,14 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | European prices | Yahoo via yfinance (`yahoo` extra) | any exchange Yahoo covers | none; unofficial, personal use |
 | Results and dividend dates | Yahoo's calendar via yfinance (`yahoo` extra) | any company with a Yahoo symbol; estimates | none; unofficial, personal use |
 | Monthly closes and splits | Yahoo via yfinance (`yahoo` extra): each month's last daily close | any company with a Yahoo symbol, ten years back | none; unofficial, personal use |
+| Quarterly income statements | Yahoo via yfinance (`yahoo` extra): revenue, operating income, net income, per quarter and fiscal year | companies that file no 10-Qs; used only where Yahoo's fiscal year agrees with the annual report | none; unofficial, personal use |
 | Peer figures | Yahoo via yfinance (`yahoo` extra): raw amounts only | any listed company with a Yahoo symbol | none; unofficial, personal use |
 | Industry averages | Aswath Damodaran, NYU Stern: regional industry tables (`benchmarks` extra) | about 95 industries in 8 regions, yearly | none; credit requested |
 | Industries | `industries/<key>.yaml`, written by you | the industries you define | none |
 | Research notes | `research/<slug>.yaml`, written by you | any company you keep notes on | none |
 | Trades | `trades.yaml`, written by you or by Claude's `add_trade` | companies on the watchlist | none |
 | Euronext prices | live.euronext.com price history download | Amsterdam, Brussels, Dublin, Lisbon, Milan, Oslo, Paris (needs the ISIN) | none |
-| Manual financials | `financials/<slug>.yaml`, typed in from the annual report | any company, alone or for years its filings lack | none |
+| Manual financials | `financials/<slug>.yaml`, typed in from the annual report (and, optionally, interim periods) | any company, alone or for years and interim periods its filings lack | none |
 | LEI lookup | GLEIF | all | none |
 
 Some countries' filings are not on filings.xbrl.org (Germany, for example). Mark those companies
@@ -523,10 +532,16 @@ and the price providers. What remains worth knowing:
   `just gaps` marks a year out of date, switch a company that also files a 20-F to `sec`, or
   type the missing year into `financials/<slug>.yaml`; filed figures replace it once they
   appear.
-- **Ratio basis**: `pe_ttm` and the other ratios are trailing twelve months only for
-  companies that file 10-Qs (`basis = ttm`). Everyone else, including 20-F/40-F, ESEF and
-  manual filers, is valued on the last annual report (`basis = annual`). Within a TTM row, a
-  figure the 10-Qs do not tag keeps its annual value.
+- **Ratio basis**: `pe_ttm` and the other ratios are trailing twelve months (`basis = ttm`)
+  for companies that file 10-Qs, and for the others where Yahoo's last four quarters can be
+  trusted: Yahoo defines some lines its own way, so a line is used only when Yahoo's figure
+  for the latest fiscal year is within 1% of the annual report's (`interim_ttm` says why one
+  is not). Yahoo gives revenue, operating income and net income; cash flow and the balance
+  sheet stay the annual report's. Everyone else is valued on the last annual report
+  (`basis = annual`). Within a TTM row, a figure without a trailing value keeps its annual
+  value, `ttm_figures` lists the trailing ones, and the operating margin is trailing only
+  when revenue and operating income both are. Yahoo's quarters never reach the decision
+  score: the multiples' history and the peer comparison use the reported figures.
 - **Insider trades**: the first `refresh insiders` fetches a year of Form 4s, one request
   each at most ten a second (about two minutes for 300); later runs fetch only new ones. An
   amended Form 4 (4/A) replaces the original's lines for the same person and day. Most US

@@ -31,6 +31,7 @@ class What(StrEnum):
     FX = Job.FX.value
     PRICES = Job.PRICES.value
     FINANCIALS = Job.FINANCIALS.value
+    STATEMENTS = Job.STATEMENTS.value
     FILINGS = Job.FILINGS.value
     INSIDERS = Job.INSIDERS.value
     CALENDAR = Job.CALENDAR.value

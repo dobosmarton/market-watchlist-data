@@ -4,6 +4,11 @@ One YAML file per company in the manual directory (``financials/<slug>.yaml``, g
 ``financials.example/`` shows the format. Figures become facts under the ``manual`` taxonomy,
 which ``concepts.py`` maps onto every concept at the lowest priority.
 
+A file can also give interim periods (a quarter, a half or nine months from the start of the
+fiscal year), each with the same period a year earlier as its report shows it. They become
+facts of the form ``interim``, from which ``marts.fin_ttm`` works out trailing twelve months
+as it does from 10-Qs; they never enter the annual figures.
+
 A company with ``financials: sec`` or ``esef`` can have a file too: ``WithManualYears`` adds
 its years to the filed facts, for years the filings do not cover yet (a spin-off's last year
 before its first annual report). Filed figures outrank typed ones wherever both give a year.
@@ -29,12 +34,14 @@ if TYPE_CHECKING:
     from wl.sources.base import Provider
 
 SOURCE = "manual"
+INTERIM = "interim"  # the form of a typed interim period's facts
 _SCALE = {"units": 1.0, "thousands": 1e3, "millions": 1e6}
 _SHARE_CONCEPTS = frozenset({Concept.SHARES_DILUTED})
+_MONTHS_PER_YEAR = 12
 
 
-class _Year(BaseModel):
-    """One fiscal year; the keys are the concept names from ``concepts.py``."""
+class _Figures(BaseModel):
+    """A period's figures; the keys are the concept names from ``concepts.py``."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -50,8 +57,43 @@ class _Year(BaseModel):
     debt_total: float | None = None  # borrowings, excluding lease liabilities
     debt_noncurrent: float | None = None
     debt_current: float | None = None
+
+
+class _Year(_Figures):
+    """One fiscal year."""
+
     shares_diluted: float | None = None  # diluted weighted average
     eps_diluted: float | None = None  # in currency units, never scaled
+
+    @property
+    def start(self) -> date:
+        return _year_start(self.period_end)
+
+    @property
+    def fiscal_period(self) -> str:
+        return "FY"
+
+    @property
+    def form(self) -> str:
+        return SOURCE
+
+
+class _Interim(_Figures):
+    """The first months of a fiscal year. No share count: the trailing one is a quarter's."""
+
+    months: Literal[3, 6, 9]
+
+    @property
+    def start(self) -> date:
+        return _span_start(self.period_end, self.months)
+
+    @property
+    def fiscal_period(self) -> str:
+        return {3: "Q1", 6: "H1", 9: "9M"}[self.months]
+
+    @property
+    def form(self) -> str:
+        return INTERIM
 
 
 class _Report(BaseModel):
@@ -61,6 +103,7 @@ class _Report(BaseModel):
     money_unit: Literal["units", "thousands", "millions"]
     shares_unit: Literal["units", "thousands", "millions"]
     years: tuple[_Year, ...] = Field(min_length=1)
+    interim: tuple[_Interim, ...] = ()
 
 
 class ManualProvider:
@@ -104,7 +147,8 @@ def parse_report(company: Company, path: Path) -> list[Fact]:
         msg = f"{path}: {exc}"
         raise ProviderError(msg) from exc
     _check(company, report, path)
-    return [fact for year in report.years for fact in _facts(company, report, year, path)]
+    periods = (*report.years, *report.interim)
+    return [fact for period in periods for fact in _facts(company, report, period, path)]
 
 
 def _check(company: Company, report: _Report, path: Path) -> None:
@@ -118,10 +162,41 @@ def _check(company: Company, report: _Report, path: Path) -> None:
                 f"{company.fiscal_year_end_month}"
             )
             raise ProviderError(msg)
+    for period in report.interim:
+        _check_interim(company, period, report.interim, path)
 
 
-def _facts(company: Company, report: _Report, year: _Year, path: Path) -> list[Fact]:
-    values = year.model_dump(exclude={"period_end", "source_url"}, exclude_none=True)
+def _check_interim(
+    company: Company, period: _Interim, periods: tuple[_Interim, ...], path: Path
+) -> None:
+    """Check an interim period starts with the fiscal year and comes with its year-earlier twin."""
+    months_in = (period.period_end.month - company.fiscal_year_end_month) % _MONTHS_PER_YEAR
+    if months_in != period.months:
+        msg = (
+            f"{path}: interim period_end {period.period_end} is not {period.months} months "
+            f"into a fiscal year ending in month {company.fiscal_year_end_month}"
+        )
+        raise ProviderError(msg)
+    if not any(_a_year_apart(period, other) for other in periods):
+        msg = (
+            f"{path}: interim period ending {period.period_end} needs the same period a year "
+            "earlier (or later), as its report shows it"
+        )
+        raise ProviderError(msg)
+
+
+def _a_year_apart(period: _Interim, other: _Interim) -> bool:
+    """Say whether two interim periods are the same span of two consecutive fiscal years."""
+    return (
+        other.months == period.months
+        and other.period_end.month == period.period_end.month
+        and abs(other.period_end.year - period.period_end.year) == 1
+    )
+
+
+def _facts(company: Company, report: _Report, period: _Year | _Interim, path: Path) -> list[Fact]:
+    """Turn one typed period into facts: flows over the period, instants at its end."""
+    values = period.model_dump(exclude={"period_end", "source_url", "months"}, exclude_none=True)
     facts: list[Fact] = []
     for name, value in values.items():
         concept = Concept(name)
@@ -132,15 +207,15 @@ def _facts(company: Company, report: _Report, year: _Year, path: Path) -> list[F
                 taxonomy=MANUAL_TAXONOMY,
                 tag=concept.value,
                 unit=unit,
-                period_start=None if concept in INSTANTS else _year_start(year.period_end),
-                period_end=year.period_end,
+                period_start=None if concept in INSTANTS else period.start,
+                period_end=period.period_end,
                 value=value * scale,
-                fiscal_year=year.period_end.year,
-                fiscal_period="FY",
-                form=SOURCE,
+                fiscal_year=period.period_end.year,
+                fiscal_period=period.fiscal_period,
+                form=period.form,
                 accession=path.name,
                 source=SOURCE,
-                source_url=year.source_url,
+                source_url=period.source_url,
             )
         )
     return facts
@@ -153,6 +228,12 @@ def _unit(report: _Report, concept: Concept) -> tuple[str, float]:
     if concept in _SHARE_CONCEPTS:
         return "shares", _SCALE[report.shares_unit]
     return report.currency, _SCALE[report.money_unit]
+
+
+def _span_start(end: date, months: int) -> date:
+    """Return the first day of the ``months`` whole months that end with ``end``'s month."""
+    first = end.month - months  # the first month, counted from 0 = January of end's year
+    return date(end.year + first // _MONTHS_PER_YEAR, first % _MONTHS_PER_YEAR + 1, 1)
 
 
 def _year_start(end: date) -> date:

@@ -177,6 +177,50 @@ def test_manual_rejects_bad_files(tmp_path: Path, change: tuple[str, str], messa
         _manual(tmp_path, ACME_YEAR.replace(*change)).fetch(make_company())
 
 
+ACME_HALVES = """
+interim:
+  - period_end: 2025-06-30
+    months: 6
+    source_url: https://example.com/acme-h1-2025.pdf
+    revenue: 1500
+    net_income: 80
+    cash: 600
+  - period_end: 2024-06-30
+    months: 6
+    source_url: https://example.com/acme-h1-2025.pdf
+    revenue: 900
+    net_income: 40
+"""
+
+
+def test_typed_interim_periods_become_year_to_date_facts(tmp_path: Path) -> None:
+    facts = _manual(tmp_path, ACME_YEAR + ACME_HALVES).fetch(make_company())
+    assert [
+        (f.tag, f.period_start, f.value, f.fiscal_period, f.form)
+        for f in facts
+        if f.period_end == date(2025, 6, 30)
+    ] == [
+        ("revenue", date(2025, 1, 1), 1.5e9, "H1", "interim"),
+        ("net_income", date(2025, 1, 1), 8e7, "H1", "interim"),
+        ("cash", None, 6e8, "H1", "interim"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (("2025-06-30\n    months: 6", "2025-06-30\n    months: 3"), "is not 3 months into"),
+        (("2024-06-30", "2023-06-30"), "needs the same period a year earlier"),
+        (("    cash: 600\n", "    cash: 600\n    shares_diluted: 100\n"), "shares_diluted"),
+    ],
+)
+def test_manual_rejects_bad_interim_periods(
+    tmp_path: Path, change: tuple[str, str], message: str
+) -> None:
+    with pytest.raises(ProviderError, match=message):
+        _manual(tmp_path, ACME_YEAR + ACME_HALVES.replace(*change)).fetch(make_company())
+
+
 class _Filed:
     def fetch(self, company: Company) -> list[Fact]:
         h1 = us_fact("Revenues", 1e9, start=date(2025, 1, 1), end=date(2025, 6, 30))

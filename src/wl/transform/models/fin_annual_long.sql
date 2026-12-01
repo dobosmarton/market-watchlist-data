@@ -4,7 +4,8 @@ MODEL (
 );
 
 -- Each company's mapped concepts per period, in the reporting currency: the best tag wins.
--- Annual reports only: 10-Qs repeat the prior year-end balance sheet, which must not outrank it.
+-- Annual reports only: 10-Qs and typed interim periods repeat the prior year-end balance
+-- sheet, which must not outrank it.
 -- Flow concepts must cover roughly a year (330-400 days); instants sit on the fiscal year end.
 -- A concept_map taxonomy of '*' matches the tag under any prefix (ESEF extension taxonomies).
 WITH candidates AS (
@@ -21,6 +22,7 @@ WITH candidates AS (
         )
       AND f.unit IN (c.reporting_ccy, 'shares', c.reporting_ccy || '/shares')
       AND coalesce(f.form, '') NOT LIKE '10-Q%'
+      AND coalesce(f.form, '') <> 'interim'
 ),
 ranked AS (
     SELECT *,

@@ -284,6 +284,26 @@ class ListingFigures(_Record):
     source: str
 
 
+type StatementConcept = Literal["revenue", "op_income", "net_income"]
+
+
+class StatementFigure(_Record):
+    """One income-statement amount a data source gives for a quarter or a fiscal year.
+
+    Kept beside the filed figures, never mixed into them: ``marts.interim_ttm`` uses a
+    source's quarters only where its fiscal year agrees with the filed one.
+    """
+
+    slug: str
+    concept: StatementConcept
+    tag: str  # the source's own name for the line
+    months: Literal[3, 12]
+    period_end: date
+    value: float
+    ccy: str
+    source: str
+
+
 class IndustryBenchmark(_Record):
     """An aggregated industry average for a region (Damodaran, NYU Stern; yearly)."""
 

@@ -35,7 +35,7 @@ def valuation_rows(store: Store) -> list[Row]:
                market_cap_quote / 1e9 AS mcap_bn, market_cap_eur / 1e9 AS mcap_eur_bn,
                pe_ttm, ev_ebitda,
                fcf_yield_pct AS fcf_yield, net_debt_ebitda AS nd_ebitda, debt_reported,
-               op_margin_pct, basis, fin_period_end
+               op_margin_pct, basis, fin_period_end, ttm_source
         FROM marts.valuation ORDER BY slug
         """
     )

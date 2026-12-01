@@ -41,6 +41,12 @@
   older filed share counts onto it. `Job.HISTORY` replaces a company's closes and splits whole.
   A month's close is its last daily close (`month_ends`), never Yahoo's monthly bar, which
   can miss the month's last trading day for a day or two after the month ends.
+- Trailing figures for companies without 10-Qs come from Yahoo's quarters
+  (`raw_statement_figures`, `Job.STATEMENTS`), used per line only where Yahoo's figure for the
+  latest fiscal year agrees with the filed one (`marts.interim_ttm`). A company's own interim
+  figures (10-Qs, or `interim:` periods typed in `financials/<slug>.yaml`, form `interim`)
+  always win and the two never mix for one company. Yahoo's figures never reach the decision
+  score: `peer_valuation`'s fallback takes such a company's fiscal year.
 - The decision score (`marts.score_parts`, `marts.scores`) only compares a company with its
   own history, its own industry's peers or our readings of that industry; never add a part
   that compares it with the watchlist's other companies. Industry files

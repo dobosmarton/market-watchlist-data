@@ -30,6 +30,7 @@ from wl.models import (
     PriceBar,
     PriceHistory,
     ResearchNote,
+    StatementFigure,
     Trade,
 )
 from wl.signal_sources import (
@@ -52,6 +53,7 @@ from wl.sources import (
     research,
     yahoo_calendar,
     yahoo_figures,
+    yahoo_statements,
 )
 from wl.sources import trades as trades_source
 from wl.sources.bafin import BafinProvider
@@ -66,6 +68,7 @@ from wl.sources.prices import EuronextProvider, TwelveDataProvider, YahooProvide
 from wl.sources.research import ResearchProvider
 from wl.sources.sec import SecProvider
 from wl.sources.yahoo_calendar import YahooCalendarProvider
+from wl.sources.yahoo_statements import YahooStatementsProvider
 from wl.store import Store
 
 if TYPE_CHECKING:
@@ -84,6 +87,7 @@ class Job(StrEnum):
     FX = "fx"
     PRICES = "prices"
     FINANCIALS = "financials"
+    STATEMENTS = "statements"
     FILINGS = "filings"
     INSIDERS = "insiders"
     CALENDAR = "calendar"
@@ -101,6 +105,7 @@ CORE_JOBS = (Job.FX, Job.PRICES, Job.FINANCIALS)
 WHOLE_LIST_JOBS = (Job.FX, Job.TRADES, Job.INDUSTRIES, Job.PEERS, Job.BENCHMARKS)
 DAYS_PER_YEAR = 365
 RECENT_RATE_DAYS = 10  # enough days back to hold an ECB rate for a currency seen today
+OWN_INTERIM = "own"  # a company whose own interim figures (10-Qs or typed) give its TTM
 
 
 @dataclass
@@ -427,6 +432,19 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
         },
         write=lambda company, facts: store.replace_facts(company.slug, facts),
     )
+    statements = CompanyJob[StatementFigure](
+        Job.STATEMENTS,
+        source_of=lambda company: (
+            OWN_INTERIM if store.has_interim_figures(company.slug) else yahoo_statements.SOURCE
+        ),
+        providers={
+            yahoo_statements.SOURCE: YahooStatementsProvider(),
+            OWN_INTERIM: Skipped[StatementFigure](
+                "its own interim figures (10-Qs or typed) give the trailing figures"
+            ),
+        },
+        write=lambda company, figures: store.replace_statement_figures(company.slug, figures),
+    )
     since = DateRange.last_days(settings.filings_history_days).start
     filings = CompanyJob[Filing](
         Job.FILINGS,
@@ -493,6 +511,7 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
         Job.FX: FxJob(fetch=partial(fx.fetch_rates, client, window), write=store.upsert_fx),
         Job.PRICES: prices,
         Job.FINANCIALS: financials,
+        Job.STATEMENTS: statements,
         Job.FILINGS: filings,
         Job.INSIDERS: insiders,
         Job.CALENDAR: calendar,

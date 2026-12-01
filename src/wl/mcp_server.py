@@ -56,8 +56,15 @@ TABLES = {
     "fx_latest": "latest ECB rate per currency as units per 1 EUR",
     "fin_annual_long": "one row per company, fiscal year end and concept: the value chosen",
     "fin_annual": "one row per company and fiscal year, reporting currency, full units",
-    "fin_ttm": "one row per company: trailing twelve months for 10-Q filers (basis 'ttm'), "
-    "otherwise the latest fiscal year (basis 'annual'); reporting currency, full units",
+    "fin_ttm": "one row per company: trailing twelve months where interim figures allow "
+    "(basis 'ttm'), otherwise the latest fiscal year (basis 'annual'); ttm_figures lists the "
+    "figures that are trailing, the rest are the fiscal year's; ttm_source filed (10-Qs) or "
+    "yahoo (its quarters, see interim_ttm); reporting currency, full units",
+    "interim_ttm": "one row per company and Yahoo line (tag): the sum of its four newest "
+    "quarters, trusted only when Yahoo's fiscal year agrees with the filed one (gap_pct); "
+    "problem says why a line is not used",
+    "raw_statement_figures": "Yahoo's quarterly (months 3) and fiscal-year (months 12) "
+    "revenue, operating income and net income, per line (tag); reporting currency",
     "fin_gaps": "companies whose latest fiscal year misses concepts (missing is a list)",
     "valuation": "one row per company: ratios on fin_ttm; money in the reporting currency "
     "except price and market_cap_quote (quote currency) and market_cap_eur (EUR); full units",
@@ -65,7 +72,8 @@ TABLES = {
     "50/200-day averages and their last crosses, 52-week range and drawdown, volatility, "
     "volume against usual, watchlist rank; *_bars_ago counts trading days",
     "fundamental_signals": "one row per company: latest fiscal year's revenue and net income "
-    "growth, operating margin change (points), FCF margin, 3-year revenue CAGR",
+    "growth, operating margin change (points), FCF margin, 3-year revenue CAGR; ttm_* compare "
+    "the trailing twelve months to ttm_end with that fiscal year (null where not trailing)",
     "signals": "one row per notable event or standing condition: category, kind, title, value, "
     "and held (we hold shares of the company); the `signals` tool reads it",
     "raw_filings": "filings and announcements of the last year per company; source sec (form, "
@@ -241,7 +249,8 @@ def financials_of(store: Store, slug: str, years: int) -> Row:
         [slug, years],
     )
     latest = store.query(
-        f"SELECT basis, period_end, {_FINANCIAL_COLUMNS} FROM fin_ttm WHERE slug = ?",  # noqa: S608
+        f"SELECT basis, period_end, ttm_source, ttm_figures, {_FINANCIAL_COLUMNS} "  # noqa: S608
+        "FROM fin_ttm WHERE slug = ?",
         [slug],
     )
     return {
@@ -619,7 +628,8 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
 
         Market cap is in billions: mcap_bn in the quote currency, mcap_eur_bn in EUR (compare
         sizes with this one). Ratios use trailing twelve months where basis is 'ttm', else the
-        last annual report (fin_period_end). A P/E or EV/EBITDA below zero (a loss, negative
+        last annual report (fin_period_end); ttm_source says whether the trailing figures come
+        from filed 10-Qs or from Yahoo's quarters. A P/E or EV/EBITDA below zero (a loss, negative
         EBITDA) is not meaningful. nd_ebitda below zero means net cash; it is empty when
         EBITDA is not positive. debt_reported false means no borrowings were tagged and debt
         counts as zero.
@@ -634,7 +644,10 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         with a TTM bar. Use it to chart a company's revenue, margins or earnings.
 
         `latest` holds the trailing-twelve-month figures (or the latest year) used by
-        `valuation`. source_url links each year's filing.
+        `valuation`: `ttm_figures` lists the ones that are trailing (the others are the
+        fiscal year's), and `ttm_source` says whether they come from filed 10-Qs or from
+        Yahoo's quarters (used only where Yahoo's fiscal year agrees with the filed one).
+        source_url links each year's filing.
         """
         return read(lambda store: financials_of(store, slug, years))
 
@@ -748,7 +761,8 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         Start here for "what's new", "what changed" or "anything to watch?". Categories:
         price (200-day average crosses, golden/death crosses, new 52-week highs or lows,
         drawdowns of 20%+, monthly moves of 15%+, volume spikes), fundamental (revenue
-        growth or decline, operating margin change in the latest fiscal year), insider
+        growth or decline, operating margin change in the latest fiscal year, and the same for
+        the trailing twelve months against that year, dated by their last quarter), insider
         (US Form 4 and German BaFin trades: open-market buys, and sales per person and month
         from EUR 250k, value in EUR; Oslo and Nasdaq Nordic insider notices, without amounts)
         and filing (SEC 8-Ks with their items, new reports, 13D/13G 5%-holder schedules; Oslo
@@ -944,6 +958,8 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
 
         Takes a minute or two, rewrites the local data and rebuilds the marts. Only call it
         when the user asks for fresh data. Leave `what` empty to refresh everything.
+        `statements` fetches Yahoo's quarterly income statements for companies that file
+        no 10-Qs (trailing figures where Yahoo agrees with the annual report).
         `research` only reloads the notes in research/<slug>.yaml, and `trades` the trades
         in trades.yaml, both without the network. `history` fetches ten years of monthly
         closes, splits and ECB rates, which the multiples' own history is built from.

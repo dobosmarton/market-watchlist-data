@@ -15,7 +15,6 @@ from wl.sources.yahoo_calendar import YahooCalendarProvider, parse_calendar
 from .conftest import make_company
 
 if TYPE_CHECKING:
-    from wl.config import Watchlist
     from wl.store import Store
 
 TODAY = date(2026, 11, 18)
@@ -26,12 +25,6 @@ def yahoo_event(day: date, kind: str = "results", title: str = "Results") -> Cal
         "slug": "acme", "source": "yahoo", "kind": kind, "date": day, "title": title,
         "confirmed": False, "url": None,
     })  # fmt: skip
-
-
-@pytest.fixture
-def listed(store: Store, watchlist: Watchlist) -> Store:
-    store.sync_companies(watchlist.companies)
-    return store
 
 
 # ---------------------------------------------------------------- parsing

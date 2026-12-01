@@ -12,15 +12,13 @@ Unofficial and for personal use, like the daily prices. Needs the ``yahoo`` extr
 from __future__ import annotations
 
 import calendar
-import math
-from collections.abc import Mapping
 from dataclasses import dataclass
 from operator import attrgetter
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from wl.models import MarketClose, MonthlyClose, PriceHistory, Split
 from wl.sources.base import MissingIdentifierError, ProviderError
-from wl.sources.yahoo_figures import major_unit
+from wl.sources.yahoo_figures import currency, number
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -157,13 +155,13 @@ def _fetch_monthly(symbol: str, window: DateRange) -> Monthly:
         raise ProviderError(msg)
 
     ratios = [(stamp.date(), float(ratio)) for stamp, ratio in splits.items()]
-    return Monthly(months=months, splits=ratios, ccy=quote_currency(metadata))
+    return Monthly(months=months, splits=ratios, ccy=currency(metadata, "currency"))
 
 
 def _trading_days(frame: Any) -> list[TradingDay]:  # noqa: ANN401  (a pandas frame)
     """Read the frame's rows as trading days; a day without a close (NaN from Yahoo) is none."""
     rows = (
-        (stamp.date(), _number(row.get("Close")), _number(row.get("Adj Close")))
+        (stamp.date(), number(row.get("Close")), number(row.get("Adj Close")))
         for stamp, row in frame.iterrows()
     )
     return [
@@ -171,24 +169,6 @@ def _trading_days(frame: Any) -> list[TradingDay]:  # noqa: ANN401  (a pandas fr
         for day, close, adj_close in rows
         if close is not None and close > 0
     ]
-
-
-def _number(value: object) -> float | None:
-    """Read a value from a Yahoo frame as a float: None when missing or not a number (NaN)."""
-    if not isinstance(value, int | float) or math.isnan(value):
-        return None
-    return float(value)
-
-
-def quote_currency(metadata: object) -> str | None:
-    """Read the quote currency from yfinance's history metadata, in its major unit.
-
-    The metadata is a mapping of yfinance's own (not a dict).
-    """
-    if not isinstance(metadata, Mapping):
-        return None
-    ccy = cast("Mapping[str, object]", metadata).get("currency")
-    return major_unit(ccy) if isinstance(ccy, str) else None
 
 
 def _month_end(day: date) -> date:

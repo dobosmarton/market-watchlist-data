@@ -8,7 +8,7 @@ export const financialsSchema = z.object({
   slug: z.string(),
   ccy: z.string(),
   years: z.array(z.object({ fiscal_year: z.number(), ...figures })),
-  latest: z.object({ basis: z.string(), ...figures }).nullable(),
+  latest: z.object({ basis: z.string(), ttm_figures: z.array(z.string()), ...figures }).nullable(),
 });
 
 export type Financials = z.infer<typeof financialsSchema>;

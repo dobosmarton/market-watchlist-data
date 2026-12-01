@@ -3,22 +3,27 @@ MODEL (
     kind VIEW
 );
 
--- One row per company: trailing twelve months where 10-Q filings allow it, otherwise the
--- latest fiscal year (basis = 'annual'; ESEF, 20-F/40-F and manual filers have no quarterlies).
--- Flows: last fiscal year + this year to date - the same period a year earlier. A flow
--- missing either year-to-date figure keeps its annual value. The balance sheet and the
--- diluted share count come from the latest quarter end, falling back to the annual report.
+-- One row per company: trailing twelve months where interim figures allow it, otherwise the
+-- latest fiscal year (basis = 'annual').
+-- Filed 10-Qs or typed interim periods: last fiscal year + this year to date - the same
+-- period a year earlier. A company with neither takes the trusted lines of a data source's last four quarters
+-- (marts.interim_ttm: revenue, operating income, net income); the two never mix.
+-- A flow with no trailing figure keeps its annual value; ttm_figures lists the ones that are
+-- trailing, and ttm_source says where they come from (null when none is). The balance sheet
+-- and the diluted share count come from the latest interim period, falling back to the
+-- annual report.
 WITH latest_fy AS (
     SELECT * FROM marts.fin_annual
     QUALIFY row_number() OVER (PARTITION BY slug ORDER BY period_end DESC) = 1
 ),
 quarterly AS (
-    -- mapped 10-Q values, one per concept and period: best tag first, then the latest filing
+    -- mapped interim values (10-Qs, or typed in financials/<slug>.yaml), one per concept and
+    -- period: best tag first, then the latest filing
     SELECT f.slug, m.concept, m.kind, f.period_start, f.period_end, f.value
     FROM main.raw_facts AS f
     JOIN main.concept_map AS m ON m.tag = f.tag AND m.taxonomy IN (f.taxonomy, '*')
     JOIN main.companies AS c ON c.slug = f.slug
-    WHERE f.form LIKE '10-Q%'
+    WHERE (f.form LIKE '10-Q%' OR f.form = 'interim')
       AND f.unit IN (c.reporting_ccy, 'shares', c.reporting_ccy || '/shares')
     QUALIFY row_number() OVER (
         PARTITION BY f.slug, m.concept, f.period_start, f.period_end
@@ -88,31 +93,83 @@ quarter_end AS (
     JOIN newest_quarter AS n ON n.slug = q.slug AND n.period_end = q.period_end
     GROUP BY q.slug
 ),
+sourced_lines AS (
+    -- a data source's trusted trailing lines, only for companies that file no interim reports
+    -- we read; where two lines give the same figure, the one closest to the filed year
+    SELECT * FROM marts.interim_ttm
+    WHERE trusted AND slug NOT IN (SELECT slug FROM quarterly)
+    QUALIFY row_number() OVER (PARTITION BY slug, concept ORDER BY abs(gap_pct)) = 1
+),
+sourced AS (
+    SELECT
+        slug,
+        any_value(source) AS source,
+        max(period_end) AS period_end,
+        max(value) FILTER (WHERE concept = 'revenue') AS revenue,
+        max(value) FILTER (WHERE concept = 'op_income') AS op_income,
+        max(value) FILTER (WHERE concept = 'net_income') AS net_income
+    FROM sourced_lines
+    GROUP BY slug
+),
+trailing_flows AS (
+    -- each flow over the trailing twelve months, null where only the fiscal year is known
+    SELECT
+        y.slug,
+        coalesce(w.ytd_end, i.period_end) AS ttm_end,
+        i.source,
+        coalesce(y.revenue + w.revenue, i.revenue) AS revenue,
+        coalesce(y.op_income + w.op_income, i.op_income) AS op_income,
+        coalesce(y.net_income + w.net_income, i.net_income) AS net_income,
+        y.cfo + w.cfo AS cfo,
+        y.capex + w.capex AS capex,
+        y.dna + w.dna AS dna
+    FROM latest_fy AS y
+    LEFT JOIN ytd_wide AS w USING (slug)
+    LEFT JOIN sourced AS i USING (slug)
+),
 combined AS (
     SELECT
         y.slug,
         y.ccy,
         y.period_end AS fiscal_year_end,
-        w.ytd_end,
-        coalesce(y.revenue + w.revenue, y.revenue) AS revenue,
-        coalesce(y.op_income + w.op_income, y.op_income) AS op_income,
-        coalesce(y.net_income + w.net_income, y.net_income) AS net_income,
-        coalesce(y.cfo + w.cfo, y.cfo) AS cfo,
-        coalesce(y.capex + w.capex, y.capex) AS capex,
-        coalesce(y.dna + w.dna, y.dna) AS dna,
+        t.ttm_end,
+        t.revenue IS NOT NULL AS revenue_is_ttm,
+        coalesce(t.revenue, y.revenue) AS revenue,
+        coalesce(t.op_income, y.op_income) AS op_income,
+        coalesce(t.net_income, y.net_income) AS net_income,
+        coalesce(t.cfo, y.cfo) AS cfo,
+        coalesce(t.capex, y.capex) AS capex,
+        coalesce(t.dna, y.dna) AS dna,
         coalesce(b.cash, y.cash) AS cash,
         coalesce(coalesce(b.debt_total, b.debt_noncurrent + coalesce(b.debt_current, 0)), y.debt)
             AS debt,
         coalesce(b.shares_diluted, y.shares_diluted) AS shares_diluted,
-        y.revenue + w.revenue IS NOT NULL AS revenue_is_ttm
+        -- a margin over two different periods means nothing: both parts trailing, or neither
+        CASE
+            WHEN t.revenue IS NOT NULL AND t.op_income IS NOT NULL
+                THEN t.op_income / nullif(t.revenue, 0) * 100
+            ELSE y.op_income / nullif(y.revenue, 0) * 100
+        END AS op_margin_pct,
+        coalesce(t.source, 'filed') AS ttm_source,
+        list_filter([
+            CASE WHEN t.revenue IS NOT NULL THEN 'revenue' END,
+            CASE WHEN t.op_income IS NOT NULL THEN 'op_income' END,
+            CASE WHEN t.net_income IS NOT NULL THEN 'net_income' END,
+            CASE WHEN t.cfo IS NOT NULL THEN 'cfo' END,
+            CASE WHEN t.capex IS NOT NULL THEN 'capex' END,
+            CASE WHEN t.dna IS NOT NULL THEN 'dna' END,
+            CASE WHEN t.revenue IS NOT NULL AND t.op_income IS NOT NULL THEN 'op_margin_pct' END,
+            CASE WHEN t.cfo IS NOT NULL AND t.capex IS NOT NULL THEN 'fcf' END,
+            CASE WHEN t.op_income IS NOT NULL AND t.dna IS NOT NULL THEN 'ebitda' END
+        ], lambda figure: figure IS NOT NULL) AS ttm_figures
     FROM latest_fy AS y
-    LEFT JOIN ytd_wide AS w USING (slug)
+    LEFT JOIN trailing_flows AS t USING (slug)
     LEFT JOIN quarter_end AS b USING (slug)
 )
 SELECT
     slug,
     CASE WHEN revenue_is_ttm THEN 'ttm' ELSE 'annual' END AS basis,
-    CASE WHEN revenue_is_ttm THEN ytd_end ELSE fiscal_year_end END AS period_end,
+    CASE WHEN revenue_is_ttm THEN ttm_end ELSE fiscal_year_end END AS period_end,
     fiscal_year_end,
     ccy,
     revenue,
@@ -124,7 +181,9 @@ SELECT
     cash,
     debt,
     shares_diluted,
-    op_income / nullif(revenue, 0) * 100 AS op_margin_pct,
+    op_margin_pct,
     cfo - capex AS fcf,
-    op_income + dna AS ebitda
+    op_income + dna AS ebitda,
+    CASE WHEN len(ttm_figures) > 0 THEN ttm_source END AS ttm_source,
+    ttm_figures
 FROM combined

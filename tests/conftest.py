@@ -240,6 +240,13 @@ def with_industry(store: Store, tmp_path: Path, **fields: object) -> None:
 
 
 @pytest.fixture
+def listed(store: Store, watchlist: Watchlist) -> Store:
+    """Sync the test companies (acme, euro-co) into the store, and nothing else."""
+    store.sync_companies(watchlist.companies)
+    return store
+
+
+@pytest.fixture
 def loaded(store: Store, watchlist: Watchlist) -> Store:
     """ACME with one fiscal year of facts, two price bars, and EUR/USD."""
     store.sync_companies(watchlist.companies)

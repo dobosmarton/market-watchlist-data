@@ -56,14 +56,31 @@ benchmarks AS (
         ON b.industry = m.benchmark_industry AND b.region = m.benchmark_region
 ),
 
+latest_year AS (
+    SELECT * FROM marts.fin_annual
+    QUALIFY row_number() OVER (PARTITION BY slug ORDER BY period_end DESC) = 1
+),
+
+-- the company's own reported figures: trailing where its filed 10-Qs give them; a data
+-- source's trailing figures are not reported ones, so those companies keep their fiscal year
+own_figures AS (
+    SELECT
+        v.slug, v.market_cap, v.enterprise_value,
+        CASE WHEN v.ttm_source = 'filed' THEN v.ebitda ELSE a.ebitda END AS ebitda,
+        CASE WHEN v.ttm_source = 'filed' THEN v.net_income ELSE a.net_income END AS net_income,
+        CASE WHEN v.ttm_source = 'filed' THEN v.revenue ELSE a.revenue END AS revenue
+    FROM marts.valuation AS v
+    LEFT JOIN latest_year AS a USING (slug)
+),
+
 -- the company's multiple on trailing figures, and on its own reported ones
 company AS (
     SELECT
         m.*,
         t.value AS ttm,
         coalesce(h.value, CASE m.metric
-            WHEN 'ev_ebitda' THEN CASE WHEN v.ebitda > 0 THEN v.ev_ebitda END
-            WHEN 'pe' THEN CASE WHEN v.net_income > 0 THEN v.pe_ttm END
+            WHEN 'ev_ebitda' THEN CASE WHEN v.ebitda > 0 THEN v.enterprise_value / v.ebitda END
+            WHEN 'pe' THEN CASE WHEN v.net_income > 0 THEN v.market_cap / v.net_income END
             ELSE CASE WHEN v.revenue > 0 THEN v.enterprise_value / v.revenue END
         END) AS reported,
         coalesce(b.peer_data, 'ttm') AS peer_data
@@ -71,7 +88,7 @@ company AS (
     LEFT JOIN marts.listing_multiples AS t
         ON t.slug = m.slug AND t.basis = 'ttm' AND t.metric = m.metric
     LEFT JOIN marts.valuation_history AS h ON h.slug = m.slug AND h.metric = m.metric AND h.latest
-    LEFT JOIN marts.valuation AS v ON v.slug = m.slug
+    LEFT JOIN own_figures AS v ON v.slug = m.slug
     LEFT JOIN industry_basis AS b ON b.industry = m.industry
 ),
 

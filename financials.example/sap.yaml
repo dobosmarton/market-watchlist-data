@@ -16,6 +16,22 @@
 #   shares_diluted  diluted weighted average number of shares
 #   eps_diluted     diluted EPS in currency units (not scaled)
 #
+# Optional, for a company that publishes interim reports no source reads (a half-year
+# report, say): `interim:`, a list of periods from the start of the fiscal year, each with
+# period_end, months (3, 6 or 9), source_url and the same figures as a year, except
+# shares_diluted and eps_diluted. Type each period together with the same period a year
+# earlier, as the report shows it: the trailing twelve months are the last fiscal year plus
+# this period minus last year's. The balance sheet figures are the period end's.
+#   interim:
+#     - period_end: 2026-06-30
+#       months: 6
+#       source_url: <the half-year report>
+#       revenue: ...
+#       net_income: ...
+#     - period_end: 2025-06-30
+#       months: 6
+#       ...
+#
 # Example: SAP SE, fiscal 2025, as filed in its annual report on Form 20-F.
 currency: EUR
 money_unit: millions

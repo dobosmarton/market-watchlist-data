@@ -35,6 +35,7 @@ if TYPE_CHECKING:
         PriceBar,
         PriceHistory,
         ResearchNote,
+        StatementFigure,
         Trade,
     )
     from wl.settings import Settings
@@ -165,6 +166,12 @@ CREATE TABLE IF NOT EXISTS score_part_log (
     logged_at TIMESTAMP NOT NULL,
     PRIMARY KEY (as_of, slug, part)
 );
+CREATE TABLE IF NOT EXISTS raw_statement_figures (
+    slug VARCHAR NOT NULL, concept VARCHAR NOT NULL, tag VARCHAR NOT NULL,
+    months INTEGER NOT NULL, period_end DATE NOT NULL, value DOUBLE NOT NULL,
+    ccy VARCHAR NOT NULL, source VARCHAR NOT NULL, fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (slug, tag, months, period_end)
+);
 CREATE TABLE IF NOT EXISTS concept_map (
     concept VARCHAR NOT NULL, taxonomy VARCHAR NOT NULL, tag VARCHAR NOT NULL,
     priority INTEGER NOT NULL, kind VARCHAR NOT NULL
@@ -187,7 +194,8 @@ _INDUSTRY_TABLES = (
 )  # fmt: skip
 _COMPANY_TABLES = (
     "raw_prices", "raw_facts", "raw_filings", "raw_insider_trades", "raw_calendar",
-    "raw_trades", "raw_industry_members", *_RESEARCH_TABLES, *_HISTORY_TABLES,
+    "raw_trades", "raw_industry_members", "raw_statement_figures", *_RESEARCH_TABLES,
+    *_HISTORY_TABLES,
 )  # fmt: skip
 
 
@@ -243,6 +251,12 @@ class Store:
         with self._transaction():
             self._con.execute("DELETE FROM raw_facts WHERE slug = ?", [slug])
             return self._write("INSERT INTO raw_facts", facts)
+
+    def replace_statement_figures(self, slug: str, figures: Sequence[StatementFigure]) -> int:
+        """Replace a company's statement figures (the source returns them whole)."""
+        with self._transaction():
+            self._con.execute("DELETE FROM raw_statement_figures WHERE slug = ?", [slug])
+            return self._write("INSERT INTO raw_statement_figures", figures)
 
     def upsert_filings(self, filings: Sequence[Filing]) -> int:
         return self._write("INSERT OR REPLACE INTO raw_filings", filings)
@@ -450,6 +464,15 @@ class Store:
             """,
             [slug, limit],
         )
+
+    def has_interim_figures(self, slug: str) -> bool:
+        """Say whether a company's stored facts include interim figures (10-Qs or typed ones)."""
+        rows = self.query(
+            "SELECT 1 AS found FROM raw_facts WHERE slug = ? "
+            "AND (form LIKE '10-Q%' OR form = 'interim') LIMIT 1",
+            [slug],
+        )
+        return bool(rows)
 
     def insider_filing_ids(self, slug: str, source: str) -> set[str]:
         """List the filings a company's stored insider trades came from, not to fetch them again."""
