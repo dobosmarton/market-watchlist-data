@@ -9,7 +9,15 @@ from wl.mcp_server import industries_of, score_of, scores_of, thesis_of
 from wl.models import IndustryBenchmark, ListingFigures, MonthlyClose, PriceHistory
 from wl.sources.trades import TradeEntry, to_trades
 
-from .conftest import Fields, half_year, manual_fact, with_industry, with_notes
+from .conftest import (
+    Fields,
+    acme_facts,
+    half_year,
+    manual_fact,
+    us_fact,
+    with_industry,
+    with_notes,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -242,6 +250,26 @@ def test_a_peers_one_off_gains_come_off_its_ebitda(loaded: Store, tmp_path: Path
     with_peers(loaded, 5.0, 5.0, 5.0)
 
     assert compared(loaded)["peer_median"] == pytest.approx(30.0)  # 1,200 / (50 - 10)
+
+
+def test_a_company_below_its_net_cash_scores_as_the_cheapest(loaded: Store, tmp_path: Path) -> None:
+    # 6bn of short-term investments: EV 5bn + 1bn debt - 0.5bn cash - 6bn = -0.5bn
+    investments = us_fact("ShortTermInvestments", 6e9, start=None, end=date(2024, 12, 31))
+    loaded.replace_facts("acme", [*acme_facts(), investments])
+    with_industry(loaded, tmp_path, peers=reported_peers(60.0, 50.0, 40.0))
+    with_peers(loaded, 5.0, 5.0, 5.0)
+
+    score, reason = parts(loaded)["peers"], reasons(loaded)["peers"]
+    assert (score, reason.startswith("It trades below its net cash")) == (2.0, True)
+
+
+def test_peers_mostly_below_their_net_cash_are_no_yardstick(loaded: Store, tmp_path: Path) -> None:
+    # each peer's EV: 1,000 + 300 debt - 100 cash - 1,500 = -300
+    peers = reported_peers(50.0, 50.0, 50.0, short_term_investments=1500.0)
+    with_industry(loaded, tmp_path, peers=peers)
+    with_peers(loaded, 5.0, 5.0, 5.0)
+
+    assert (compared(loaded)["peer_median"], compared(loaded)["basis"]) == (-6.0, None)
 
 
 def test_a_spin_off_without_an_annual_share_count_is_valued_on_its_trailing_filings(

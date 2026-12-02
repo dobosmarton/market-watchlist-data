@@ -10,7 +10,9 @@ MODEL (
 -- A typed `value` replaces both. peer_data is the industry's basis: 'reported' once at least
 -- min_peers peers have a reported or typed multiple, else 'ttm'; value is the multiple
 -- on that basis, the one the comparison uses. Excluded peers stay listed, with no value.
--- market_cap_eur and change_52w_pct describe the peer for the peers list.
+-- market_cap_eur and change_52w_pct describe the peer for the peers list. A negative
+-- multiple (an enterprise value below zero: net cash above the market cap) counts, as the
+-- cheapest there is; a loss or negative EBITDA gives none (marts.listing_multiples).
 WITH limits AS (
     SELECT 3 AS min_peers  -- as in peer_valuation
 ),
@@ -32,7 +34,7 @@ basis AS (
     SELECT
         industry,
         CASE
-            WHEN count(*) FILTER (WHERE excluded IS NULL AND coalesce(typed, reported) > 0)
+            WHEN count(*) FILTER (WHERE excluded IS NULL AND coalesce(typed, reported) IS NOT NULL)
                 >= any_value(l.min_peers) THEN 'reported'
             ELSE 'ttm'
         END AS peer_data

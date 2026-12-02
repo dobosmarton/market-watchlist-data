@@ -146,8 +146,12 @@ peers AS (
             -v.relative_pct / l.peers_step
             * CASE v.basis WHEN 'broad' THEN l.broad_strength ELSE 1.0 END
         )) AS score,
-        printf('%s of %.1f is %.0f%% %s ', n.label, v.value, abs(v.relative_pct),
-            CASE WHEN v.relative_pct < 0 THEN 'below' ELSE 'above' END)
+        CASE
+            WHEN v.value < 0 THEN printf('It trades below its net cash: its enterprise value '
+                || 'is negative, so its %s of %.1f is below ', n.label, v.value)
+            ELSE printf('%s of %.1f is %.0f%% %s ', n.label, v.value, abs(v.relative_pct),
+                CASE WHEN v.relative_pct < 0 THEN 'below' ELSE 'above' END)
+        END
         || CASE v.basis
             WHEN 'peers' THEN printf('the median of %d %s peers (%.1f, %s)', v.peers_used,
                 v.industry_name, v.peer_median,
@@ -167,7 +171,7 @@ peers AS (
     FROM marts.peer_valuation AS v
     JOIN labels AS n USING (metric)
     CROSS JOIN limits AS l
-    WHERE v.basis IS NOT NULL AND v.value > 0
+    WHERE v.basis IS NOT NULL AND v.value IS NOT NULL
 ),
 
 -- ---------------------------------------------------------------- the industry readings

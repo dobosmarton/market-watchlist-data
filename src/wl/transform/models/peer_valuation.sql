@@ -12,7 +12,8 @@ MODEL (
 --   ttm       the company on a data source's raw trailing amounts too, trusted only when
 --             that multiple is within ttm_tolerance of the one from its own reports,
 --             since a source's EBITDA can follow other definitions (Yahoo's does for some)
--- Excluded peers and losses do not count.
+-- Excluded peers and losses do not count. A negative enterprise value (net cash above the
+-- market cap) gives a negative multiple, the cheapest there is, for the company and its peers.
 -- basis: 'peers' when the peer comparison is used; 'broad' when the aggregated industry
 -- average (Damodaran, NYU Stern) stands in, compared with the company's own reported
 -- multiple; NULL when neither is possible. relative_pct: how far the company sits above (+)
@@ -42,7 +43,7 @@ peer_stats AS (
         quantile_cont(value, 0.25) AS peer_low,
         quantile_cont(value, 0.75) AS peer_high
     FROM marts.peer_multiples
-    WHERE value > 0
+    WHERE value IS NOT NULL
     GROUP BY industry
 ),
 
@@ -97,8 +98,8 @@ judged AS (
         c.*,
         (c.ttm / c.reported - 1) * 100 AS ttm_gap_pct,
         c.peer_data = 'reported'
-            OR (c.reported > 0 AND abs(c.ttm / c.reported - 1) <= l.ttm_tolerance)
-            OR (c.reported IS NULL AND c.ttm > 0) AS trusted,
+            OR (c.reported <> 0 AND abs(c.ttm / c.reported - 1) <= l.ttm_tolerance)
+            OR (c.reported IS NULL AND c.ttm IS NOT NULL) AS trusted,
         coalesce(s.peers_used, 0) AS peers_used, s.peer_median, s.peer_low, s.peer_high,
         b.benchmark, b.benchmark_as_of, b.benchmark_firms, l.min_peers
     FROM company AS c
@@ -111,8 +112,9 @@ based AS (
     SELECT
         *,
         CASE
-            WHEN trusted AND peers_used >= min_peers THEN 'peers'
-            WHEN benchmark > 0 AND coalesce(reported, ttm) > 0 THEN 'broad'
+            -- a median below zero (most peers below their net cash) is no yardstick
+            WHEN trusted AND peers_used >= min_peers AND peer_median > 0 THEN 'peers'
+            WHEN benchmark > 0 AND coalesce(reported, ttm) IS NOT NULL THEN 'broad'
         END AS basis
     FROM judged
 ),

@@ -548,6 +548,11 @@ and the price providers. What remains worth knowing:
   them does not look dearer than one holding cash. A filer's own line counts (the largest,
   where it tags several), else its cash-and-short-term-investments line less its cash;
   long-term investments and equity stakes never do. Peers carry them when typed.
+- **Below net cash**: when cash and short-term investments less debt exceed the market cap,
+  the enterprise value is negative. The market then values the business below nothing, the
+  cheapest a price can be, so the peer comparison scores it at the cheap end (its reason
+  says so), and a peer like that counts in its industry's median. An industry whose median
+  is below zero is no yardstick: the broad average stands in.
 - **filings.xbrl.org lags**: it can take months after publication for an annual report to
   appear there, and some never do (it has added no Luxembourg filing since May 2025). When
   `just gaps` marks a year out of date, switch a company that also files a 20-F to `sec`, or
