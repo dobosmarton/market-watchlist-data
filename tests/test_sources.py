@@ -250,6 +250,41 @@ def test_manual_rejects_bad_interim_periods(
         _manual(tmp_path, ACME_YEAR + ACME_HALVES.replace(*change)).fetch(make_company())
 
 
+ACME_ADJUSTMENTS = """
+adjustments:
+  - period_end: 2024-12-31
+    source_url: https://example.com/acme-2024.pdf
+    one_off_gains: 45
+    note: gain on the sale of the widgets division, in other operating income
+"""
+ADJUSTMENTS_ONLY = "currency: USD\nmoney_unit: millions\nshares_unit: millions\n" + ACME_ADJUSTMENTS
+
+
+def test_typed_adjustments_become_fiscal_year_facts(tmp_path: Path) -> None:
+    (fact,) = _manual(tmp_path, ADJUSTMENTS_ONLY).fetch(make_company())
+    assert (fact.tag, fact.period_start, fact.period_end, fact.value, fact.form) == (
+        "one_off_gains",
+        date(2024, 1, 1),
+        date(2024, 12, 31),
+        4.5e7,
+        "manual",
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (ADJUSTMENTS_ONLY.replace("2024-12-31", "2024-06-30"), "fiscal_year_end_month"),
+        (ADJUSTMENTS_ONLY.replace("    note: gain on the sale", "    # gain on the sale"), "note"),
+        (ADJUSTMENTS_ONLY.replace(ACME_ADJUSTMENTS, "\n"), "no years, interim periods or adjust"),
+    ],
+    ids=["outside the fiscal year end month", "without a note", "nothing typed"],
+)
+def test_manual_rejects_bad_adjustments(tmp_path: Path, text: str, message: str) -> None:
+    with pytest.raises(ProviderError, match=message):
+        _manual(tmp_path, text).fetch(make_company())
+
+
 class _Filed:
     def fetch(self, company: Company) -> list[Fact]:
         h1 = us_fact("Revenues", 1e9, start=date(2025, 1, 1), end=date(2025, 6, 30))

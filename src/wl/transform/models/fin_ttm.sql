@@ -12,6 +12,9 @@ MODEL (
 -- A flow with no trailing figure keeps its annual value; ttm_figures lists the ones that are
 -- trailing, and ttm_source says where they come from (null when none is). The margin, EBITDA
 -- and free cash flow are trailing only when all their parts are, else the fiscal year's.
+-- EBITDA adds write-downs back and leaves typed one-off gains out (marts.fin_annual); interim
+-- write-downs are detected, never summed, so EBITDA is trailing only when the fiscal year
+-- needed neither and the year to date has no write-down.
 -- The balance sheet and the diluted share count come from the latest interim period,
 -- falling back to the annual report.
 WITH latest_fy AS (
@@ -29,7 +32,7 @@ quarterly AS (
       AND f.unit IN (c.reporting_ccy, 'shares', c.reporting_ccy || '/shares')
     QUALIFY row_number() OVER (
         PARTITION BY f.slug, m.concept, f.period_start, f.period_end
-        ORDER BY m.priority, f.filed DESC NULLS LAST
+        ORDER BY m.priority, f.filed DESC NULLS LAST, f.value DESC
     ) = 1
 ),
 ytd AS (
@@ -72,6 +75,15 @@ ytd_change AS (
     JOIN prior_ytd AS p USING (slug, concept)
     GROUP BY t.slug
 ),
+ytd_write_downs AS (
+    -- companies with a write-down in this fiscal year's interim reports
+    SELECT DISTINCT slug
+    FROM ytd
+    WHERE value <> 0
+      AND concept IN (
+          'impairment_net', 'impairment', 'impairment_intangible', 'impairment_tangible'
+      )
+),
 ytd_wide AS (
     -- some filers tag depreciation and amortisation only as separate lines (as in fin_annual)
     SELECT
@@ -86,18 +98,10 @@ newest_quarter AS (
     WHERE q.period_end > y.period_end
     GROUP BY q.slug
 ),
-quarter_end AS (
-    -- balance sheet and the quarter's diluted weighted shares at the newest 10-Q period end
+quarter_shares AS (
+    -- the quarter's diluted weighted shares at the newest interim period end
     SELECT
         q.slug,
-        max(q.value) FILTER (WHERE q.concept = 'cash' AND q.kind = 'instant') AS cash,
-        max(q.value) FILTER (WHERE q.concept = 'debt_total' AND q.kind = 'instant') AS debt_total,
-        max(q.value) FILTER (
-            WHERE q.concept = 'debt_noncurrent' AND q.kind = 'instant'
-        ) AS debt_noncurrent,
-        max(q.value) FILTER (
-            WHERE q.concept = 'debt_current' AND q.kind = 'instant'
-        ) AS debt_current,
         max(q.value) FILTER (
             WHERE q.concept = 'shares_diluted'
               AND date_diff('day', q.period_start, q.period_end) BETWEEN 80 AND 100
@@ -106,12 +110,20 @@ quarter_end AS (
     JOIN newest_quarter AS n ON n.slug = q.slug AND n.period_end = q.period_end
     GROUP BY q.slug
 ),
+quarter_end AS (
+    -- the balance sheet (marts.balance_sheet) and the shares at the newest interim period end
+    SELECT n.slug, b.cash, b.debt, s.shares_diluted
+    FROM newest_quarter AS n
+    LEFT JOIN marts.balance_sheet AS b
+        ON b.slug = n.slug AND b.period_end = n.period_end AND b.basis = 'interim'
+    LEFT JOIN quarter_shares AS s USING (slug)
+),
 sourced_lines AS (
     -- a data source's trusted trailing lines, only for companies that file no interim reports
     -- we read; where two lines give the same figure, the one closest to the filed year
     SELECT * FROM marts.interim_ttm
     WHERE trusted AND slug NOT IN (SELECT slug FROM quarterly)
-    QUALIFY row_number() OVER (PARTITION BY slug, concept ORDER BY abs(gap_pct)) = 1
+    QUALIFY row_number() OVER (PARTITION BY slug, concept ORDER BY abs(gap_pct), tag) = 1
 ),
 sourced AS (
     SELECT
@@ -136,10 +148,20 @@ trailing_flows AS (
         coalesce(y.net_income + w.net_income, i.net_income) AS net_income,
         y.cfo + w.cfo AS cfo,
         y.capex + w.capex AS capex,
-        coalesce(y.dna + w.dna, i.dna) AS dna
+        coalesce(y.dna + w.dna, i.dna) AS dna,
+        coalesce(y.write_downs, 0) = 0 AND coalesce(y.one_off_gains, 0) = 0 AND d.slug IS NULL
+            AS without_adjustments
     FROM latest_fy AS y
     LEFT JOIN ytd_wide AS w USING (slug)
     LEFT JOIN sourced AS i USING (slug)
+    LEFT JOIN ytd_write_downs AS d USING (slug)
+),
+trailing AS (
+    -- EBITDA from trailing parts only, and only when nothing needs adjusting
+    SELECT
+        * EXCLUDE (without_adjustments),
+        CASE WHEN without_adjustments THEN op_income + dna END AS ebitda
+    FROM trailing_flows
 ),
 combined AS (
     SELECT
@@ -157,8 +179,7 @@ combined AS (
         coalesce(t.capex, y.capex) AS capex,
         coalesce(t.dna, y.dna) AS dna,
         coalesce(b.cash, y.cash) AS cash,
-        coalesce(coalesce(b.debt_total, b.debt_noncurrent + coalesce(b.debt_current, 0)), y.debt)
-            AS debt,
+        coalesce(b.debt, y.debt) AS debt,
         coalesce(b.shares_diluted, y.shares_diluted) AS shares_diluted,
         -- a figure worked out from two others never mixes periods: all its parts trailing, or
         -- the fiscal year's figure
@@ -169,10 +190,7 @@ combined AS (
         END AS op_margin_pct,
         CASE WHEN t.cfo IS NOT NULL AND t.capex IS NOT NULL THEN t.cfo - t.capex ELSE y.fcf END
             AS fcf,
-        CASE
-            WHEN t.op_income IS NOT NULL AND t.dna IS NOT NULL THEN t.op_income + t.dna
-            ELSE y.ebitda
-        END AS ebitda,
+        coalesce(t.ebitda, y.ebitda) AS ebitda,
         coalesce(t.source, 'filed') AS ttm_source,
         list_filter([
             CASE WHEN t.revenue IS NOT NULL THEN 'revenue' END,
@@ -183,10 +201,10 @@ combined AS (
             CASE WHEN t.dna IS NOT NULL THEN 'dna' END,
             CASE WHEN t.revenue IS NOT NULL AND t.op_income IS NOT NULL THEN 'op_margin_pct' END,
             CASE WHEN t.cfo IS NOT NULL AND t.capex IS NOT NULL THEN 'fcf' END,
-            CASE WHEN t.op_income IS NOT NULL AND t.dna IS NOT NULL THEN 'ebitda' END
+            CASE WHEN t.ebitda IS NOT NULL THEN 'ebitda' END
         ], lambda figure: figure IS NOT NULL) AS ttm_figures
     FROM latest_fy AS y
-    LEFT JOIN trailing_flows AS t USING (slug)
+    LEFT JOIN trailing AS t USING (slug)
     LEFT JOIN quarter_end AS b USING (slug)
 )
 SELECT

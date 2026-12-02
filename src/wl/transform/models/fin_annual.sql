@@ -4,6 +4,12 @@ MODEL (
 );
 
 -- One row per company and fiscal year with the mapped concepts in the reporting currency.
+-- Cash and debt come from marts.balance_sheet (basis 'annual'), where debt is worked out.
+-- EBITDA adds back the write-downs inside operating profit (write_downs), as the peers'
+-- figures typed from their reports do: a D&A line that includes them, else the write-downs
+-- net of reversals, else the largest of the aggregate and the sum of the asset classes; all
+-- from the filing that gives the year's operating income. It also leaves out one-off gains
+-- typed under `adjustments:` in financials/<slug>.yaml (one_off_gains), which no filing tags.
 WITH revenue_years AS (
     SELECT DISTINCT slug, period_end FROM marts.fin_annual_long WHERE concept = 'revenue'
 ),
@@ -37,33 +43,85 @@ wide AS (
         max(CASE WHEN l.concept = 'dep_ppe' THEN l.value END) AS dep_ppe,
         max(CASE WHEN l.concept = 'dep_rou' THEN l.value END) AS dep_rou,
         max(CASE WHEN l.concept = 'amort' THEN l.value END) AS amort,
-        max(CASE WHEN l.concept = 'cash' THEN l.value END) AS cash,
-        max(CASE WHEN l.concept = 'debt_total' THEN l.value END) AS debt_total,
-        max(CASE WHEN l.concept = 'debt_noncurrent' THEN l.value END) AS debt_noncurrent,
-        max(CASE WHEN l.concept = 'debt_current' THEN l.value END) AS debt_current,
+        max(CASE WHEN l.concept = 'dna_impairment' THEN l.value END) AS dna_impairment,
+        max(CASE WHEN l.concept = 'one_off_gains' THEN l.value END) AS one_off_gains,
+        any_value(b.cash) AS cash,
+        any_value(b.debt_total) AS debt_total,
+        any_value(b.debt_noncurrent) AS debt_noncurrent,
+        any_value(b.debt_current) AS debt_current,
+        any_value(b.debt) AS balance_sheet_debt,
         max(CASE WHEN l.concept = 'shares_diluted' THEN l.value END) AS shares_reported,
         max(CASE WHEN l.concept = 'eps_diluted' THEN l.value END) AS eps_diluted,
-        any_value(l.source) AS source,
-        any_value(l.source_url) AS source_url
+        -- the year's revenue line names the filing, else its net income line
+        coalesce(
+            max(l.source) FILTER (WHERE l.concept = 'revenue'),
+            max(l.source) FILTER (WHERE l.concept = 'net_income'),
+            max(l.source)
+        ) AS source,
+        coalesce(
+            max(l.source_url) FILTER (WHERE l.concept = 'revenue'),
+            max(l.source_url) FILTER (WHERE l.concept = 'net_income'),
+            max(l.source_url)
+        ) AS source_url
     FROM flows AS y
     LEFT JOIN marts.fin_annual_long AS l ON l.slug = y.slug AND l.period_end = y.period_end
+    LEFT JOIN marts.balance_sheet AS b
+        ON b.slug = y.slug AND b.period_end = y.period_end AND b.basis = 'annual'
     GROUP BY ALL
 ),
 summed AS (
-    -- some filers tag depreciation and amortisation only as separate lines
+    -- some filers tag depreciation and amortisation only as separate lines, or only with
+    -- the write-downs in one line
     SELECT
-        * EXCLUDE (dna_reported, dep_ppe, dep_rou, amort),
-        coalesce(dna_reported, dep_ppe + coalesce(dep_rou, 0) + coalesce(amort, 0)) AS dna
+        * EXCLUDE (dna_reported, dep_ppe, dep_rou, amort, dna_impairment),
+        coalesce(
+            dna_reported, dep_ppe + coalesce(dep_rou, 0) + coalesce(amort, 0), dna_impairment
+        ) AS dna
     FROM wide
+),
+write_down_lines AS (
+    -- only lines of the filing that gives the year's operating income: a later report that
+    -- restates the year (a business moved to discontinued operations) can leave out a
+    -- write-down an earlier report tagged, which must not come back beside its figures
+    SELECT
+        w.slug,
+        w.period_end,
+        max(w.value) FILTER (WHERE w.concept = 'dna_impairment') AS dna_impairment,
+        max(w.value) FILTER (WHERE w.concept = 'impairment_net') AS impairment_net,
+        max(w.value) FILTER (WHERE w.concept = 'impairment') AS impairment_total,
+        -- goodwill and intangibles plus tangible assets: one row per concept, so a sum of two
+        sum(w.value) FILTER (
+            WHERE w.concept IN ('impairment_intangible', 'impairment_tangible')
+        ) AS impairment_by_class
+    FROM marts.fin_annual_long AS w
+    JOIN marts.fin_annual_long AS o
+        ON o.slug = w.slug AND o.period_end = w.period_end AND o.concept = 'op_income'
+       AND o.accession IS NOT DISTINCT FROM w.accession
+    WHERE w.concept IN (
+        'dna_impairment', 'impairment_net', 'impairment', 'impairment_intangible',
+        'impairment_tangible'
+    )
+    GROUP BY w.slug, w.period_end
+),
+adjusted AS (
+    SELECT
+        s.*,
+        CASE
+            -- a D&A line that includes them gives them as its difference from D&A
+            WHEN d.dna_impairment IS NOT NULL THEN d.dna_impairment - s.dna
+            ELSE coalesce(d.impairment_net, greatest(d.impairment_total, d.impairment_by_class))
+        END AS write_downs
+    FROM summed AS s
+    LEFT JOIN write_down_lines AS d USING (slug, period_end)
 )
 SELECT
-    w.* EXCLUDE (shares_reported),
+    w.* EXCLUDE (shares_reported, balance_sheet_debt),
     c.reporting_ccy AS ccy,
     -- most ESEF filers tag diluted EPS but not the share count behind it
     coalesce(w.shares_reported, w.net_income / nullif(w.eps_diluted, 0)) AS shares_diluted,
-    coalesce(w.debt_total, w.debt_noncurrent + coalesce(w.debt_current, 0)) AS debt,
+    w.balance_sheet_debt AS debt,
     w.op_income / nullif(w.revenue, 0) * 100 AS op_margin_pct,
     w.cfo - w.capex AS fcf,
-    w.op_income + w.dna AS ebitda
-FROM summed AS w
+    w.op_income + w.dna + coalesce(w.write_downs, 0) - coalesce(w.one_off_gains, 0) AS ebitda
+FROM adjusted AS w
 JOIN main.companies AS c USING (slug)

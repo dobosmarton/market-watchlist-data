@@ -200,6 +200,19 @@ def test_ttm_keeps_the_annual_value_without_last_years_comparative(loaded: Store
 
 # ---------------------------------------------------------------- companies without revenue
 FY_2024 = (date(2024, 1, 1), date(2024, 12, 31))
+US, IFRS = "us-gaap", "ifrs-full"
+
+
+def fiscal_2024(taxonomy: str, tag: str, value: float) -> Fact:
+    """Build an ACME flow over fiscal 2024 under a US-GAAP or IFRS tag."""
+    fact = us_fact(tag, value, start=FY_2024[0], end=FY_2024[1])
+    return fact.model_copy(update={"taxonomy": taxonomy})
+
+
+def year_end_2024(taxonomy: str, tag: str, value: float) -> Fact:
+    """Build an ACME balance-sheet value at the end of fiscal 2024."""
+    fact = us_fact(tag, value, start=None, end=FY_2024[1])
+    return fact.model_copy(update={"taxonomy": taxonomy})
 
 
 def test_a_company_without_revenue_still_has_its_fiscal_years(loaded: Store) -> None:
@@ -256,6 +269,91 @@ def test_revenue_including_assessed_tax_counts_when_it_is_the_only_one(
     assert one(loaded, "SELECT revenue FROM fin_annual") == (revenue,)
 
 
+CASH = "CashAndCashEquivalentsAtCarryingValue"
+DEBT_NONCURRENT = "LongTermDebtNoncurrent"
+WITH_LEASES = "LongTermDebtAndCapitalLeaseObligations"
+
+
+@pytest.mark.parametrize(
+    ("filed", "cash"),
+    [({"Cash": 3e8}, 3e8), ({"Cash": 3e8, CASH: 5e8}, 5e8)],
+    ids=["only the plain cash line", "cash and equivalents win"],
+)
+def test_a_plain_cash_line_counts_when_it_is_the_only_one(
+    loaded: Store, filed: dict[str, float], cash: float
+) -> None:
+    lines = [year_end_2024(US, tag, value) for tag, value in filed.items()]
+    loaded.replace_facts("acme", [*acme_facts(without=CASH), *lines])
+    assert one(loaded, "SELECT cash FROM fin_annual") == (cash,)
+
+
+@pytest.mark.parametrize(
+    ("filed", "debt"),
+    [
+        ({WITH_LEASES: 1.2e9, f"{WITH_LEASES}Current": 5e7}, 1.25e9),
+        ({WITH_LEASES: 1.2e9, DEBT_NONCURRENT: 1e9}, 1e9),
+    ],
+    ids=["only debt with finance leases", "debt without leases wins"],
+)
+def test_debt_with_finance_leases_counts_when_nothing_narrower_is_filed(
+    loaded: Store, filed: dict[str, float], debt: float
+) -> None:
+    lines = [year_end_2024(US, tag, value) for tag, value in filed.items()]
+    loaded.replace_facts("acme", [*acme_facts(without=DEBT_NONCURRENT), *lines])
+    assert one(loaded, "SELECT debt FROM fin_annual") == (debt,)
+
+
+DEBT_LEVELS = {
+    "long-term debt plus short-term borrowings": (
+        US, {"LongTermDebt": 1e9, "ShortTermBorrowings": 2e8}, 1.2e9),
+    "current debt that includes short-term borrowings": (
+        US, {DEBT_NONCURRENT: 8e8, "DebtCurrent": 3e8, "ShortTermBorrowings": 1e8}, 1.1e9),
+    "a short-term borrowing tagged twice": (
+        US, {DEBT_NONCURRENT: 8e8, "LongTermDebtCurrent": 5e7, "ShortTermBorrowings": 5e7},
+        8.5e8),
+    "the current portion and other short-term borrowings": (
+        US, {DEBT_NONCURRENT: 8e8, "LongTermDebtCurrent": 5e7, "ShortTermBorrowings": 1e8},
+        9.5e8),
+    "only current debt": (US, {"DebtCurrent": 3.5e8}, 3.5e8),
+    "only short-term borrowings": (US, {"ShortTermBorrowings": 1e8}, 1e8),
+    "long-term notes payable": (US, {"LongTermNotesPayable": 2.7e8}, 2.7e8),
+    "IFRS all borrowings": (IFRS, {"Borrowings": 1.3e9, "ShorttermBorrowings": 1e8}, 1.3e9),
+    "IFRS long-term plus short-term borrowings": (
+        IFRS, {"LongtermBorrowings": 9e8, "ShorttermBorrowings": 1e8}, 1e9),
+    "IFRS with the current portion": (
+        IFRS, {"LongtermBorrowings": 9e8, "CurrentPortionOfLongtermBorrowings": 3e8,
+               "ShorttermBorrowings": 1e8}, 1.3e9),
+    "IFRS all current borrowings": (
+        IFRS, {"LongtermBorrowings": 9e8,
+               "CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings": 4e8,
+               "ShorttermBorrowings": 1e8}, 1.3e9),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("taxonomy", "filed", "debt"), list(DEBT_LEVELS.values()), ids=list(DEBT_LEVELS)
+)
+def test_debt_counts_every_borrowing_once(
+    loaded: Store, taxonomy: str, filed: dict[str, float], debt: float
+) -> None:
+    lines = [year_end_2024(taxonomy, tag, value) for tag, value in filed.items()]
+    loaded.replace_facts("acme", [*acme_facts(without=DEBT_NONCURRENT), *lines])
+    assert one(loaded, "SELECT debt FROM fin_annual") == (debt,)
+
+
+def test_the_quarter_end_debt_counts_every_borrowing_once(loaded: Store) -> None:
+    quarter_end = [
+        quarterly_fact(tag, value, start=None, end=H1_2025[1])
+        for tag, value in (
+            (DEBT_NONCURRENT, 8e8),
+            ("LongTermDebtCurrent", 5e7),
+            ("ShortTermBorrowings", 5e7),
+        )
+    ]
+    loaded.replace_facts("acme", [*acme_facts(), *half_year(), *quarter_end])
+    assert one(loaded, "SELECT debt FROM fin_ttm WHERE slug = 'acme'") == (8.5e8,)
+
+
 def first_halves(tag: str, this_year: float, last_year: float) -> list[Fact]:
     """Build a flow's first half of 2025 and its comparative, as ACME's 10-Q gives them."""
     return [
@@ -303,6 +401,95 @@ def test_free_cash_flow_is_the_fiscal_years_unless_all_its_parts_are_trailing(
 ) -> None:
     loaded.replace_facts("acme", [*acme_facts(), *interim])
     assert one(loaded, "SELECT cfo, fcf FROM fin_ttm WHERE slug = 'acme'") == (6e8, fcf)
+
+
+# ---------------------------------------------------------------- write-downs in EBITDA
+WRITE_DOWNS = {
+    "an aggregate": ([(US, "AssetImpairmentCharges", 5e7)], 3.5e8),
+    "goodwill and long-lived assets": (
+        [(US, "GoodwillImpairmentLoss", 3e7), (US, "ImpairmentOfLongLivedAssetsHeldForUse", 2e7)],
+        3.5e8,
+    ),
+    "an aggregate larger than its classes": (
+        [(US, "AssetImpairmentCharges", 6e7), (US, "GoodwillImpairmentLoss", 3e7)], 3.6e8),
+    "the largest of two goodwill lines": (
+        [(US, "GoodwillImpairmentLoss", 3e7), (US, "GoodwillAndIntangibleAssetImpairment", 4e7)],
+        3.4e8,
+    ),
+    "a net reversal": (
+        [(IFRS, "ImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss", -2e7),
+         (IFRS, "ImpairmentLossRecognisedInProfitOrLoss", 1e7)],
+        2.8e8,
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(("filed", "ebitda"), list(WRITE_DOWNS.values()), ids=list(WRITE_DOWNS))
+def test_ebitda_adds_back_write_downs(
+    loaded: Store, filed: list[tuple[str, str, float]], ebitda: float
+) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), *(fiscal_2024(*line) for line in filed)])
+    assert one(loaded, "SELECT ebitda FROM fin_annual") == (ebitda,)
+
+
+def test_a_write_down_the_newest_report_leaves_out_is_not_added_back(loaded: Store) -> None:
+    restated = [
+        fact.model_copy(update={"accession": "fy2025", "filed": date(2026, 2, 20)})
+        for fact in (
+            fiscal_2024(US, "OperatingIncomeLoss", 2e8),
+            fiscal_2024(US, "AssetImpairmentCharges", 1e7),
+        )
+    ]
+    loaded.replace_facts("acme", [
+        *acme_facts(),
+        fiscal_2024(US, "AssetImpairmentCharges", 5e7),
+        fiscal_2024(US, "GoodwillImpairmentLoss", 4e7),  # only in the year's own report
+        *restated,
+    ])  # fmt: skip
+    assert one(loaded, "SELECT ebitda FROM fin_annual") == (3.1e8,)
+
+
+DNA_AND_WRITE_DOWNS = (
+    IFRS,
+    "DepreciationAmortisationAndImpairmentLossReversalOfImpairmentLossRecognisedInProfitOrLoss",
+)
+
+
+@pytest.mark.parametrize(
+    ("without", "dna"),
+    [(None, 1e8), ("DepreciationDepletionAndAmortization", 1.4e8)],
+    ids=["beside a D&A line", "as the only D&A line"],
+)
+def test_depreciation_that_includes_write_downs_is_not_added_again(
+    loaded: Store, without: str | None, dna: float
+) -> None:
+    loaded.replace_facts("acme", [
+        *acme_facts(without=without),
+        fiscal_2024(*DNA_AND_WRITE_DOWNS, 1.4e8),
+        fiscal_2024(IFRS, "ImpairmentLossRecognisedInProfitOrLoss", 4e7),
+    ])  # fmt: skip
+    assert one(loaded, "SELECT dna, ebitda FROM fin_annual") == (dna, 3.4e8)
+
+
+def test_a_one_off_gain_comes_off_ebitda_beside_filed_figures(loaded: Store) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), manual_fact("one_off_gains", 5e7)])
+    assert one(loaded, "SELECT ebitda FROM fin_annual") == (2.5e8,)
+
+
+@pytest.mark.parametrize(
+    ("adjustment", "ebitda"),
+    [
+        (fiscal_2024(US, "AssetImpairmentCharges", 5e7), 3.5e8),
+        (quarterly_fact("AssetImpairmentCharges", 2e7, start=H1_2025[0], end=H1_2025[1]), 3e8),
+        (manual_fact("one_off_gains", 5e7), 2.5e8),
+    ],
+    ids=["a write-down in the fiscal year", "a write-down in the year to date", "a one-off gain"],
+)
+def test_trailing_ebitda_stays_on_the_fiscal_year_after_an_adjustment(
+    loaded: Store, adjustment: Fact, ebitda: float
+) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), *OP_INCOME_UP_50M, *DNA_UP_10M, adjustment])
+    assert one(loaded, "SELECT ebitda FROM fin_ttm WHERE slug = 'acme'") == (ebitda,)
 
 
 def test_companies_without_quarterlies_are_valued_on_the_annual_report(loaded: Store) -> None:

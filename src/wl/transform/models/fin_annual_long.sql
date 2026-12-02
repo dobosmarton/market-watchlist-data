@@ -8,10 +8,12 @@ MODEL (
 -- sheet, which must not outrank it.
 -- Flow concepts must cover roughly a year (330-400 days); instants sit on the fiscal year end.
 -- A concept_map taxonomy of '*' matches the tag under any prefix (ESEF extension taxonomies).
+-- Tags of equal priority (a concept whose largest value wins, concepts.LARGEST_WINS) are
+-- ranked by value after the filing date.
 WITH candidates AS (
     SELECT
         f.slug, m.concept, m.priority, m.kind, f.period_start, f.period_end, f.value, f.unit,
-        f.filed, f.source, f.source_url, f.form
+        f.filed, f.accession, f.source, f.source_url, f.form
     FROM main.raw_facts AS f
     JOIN main.concept_map AS m ON m.tag = f.tag AND m.taxonomy IN (f.taxonomy, '*')
     JOIN main.companies AS c ON c.slug = f.slug
@@ -28,10 +30,10 @@ ranked AS (
     SELECT *,
         row_number() OVER (
             PARTITION BY slug, concept, period_end
-            ORDER BY priority, filed DESC NULLS LAST
+            ORDER BY priority, filed DESC NULLS LAST, value DESC
         ) AS rn
     FROM candidates
 )
-SELECT slug, concept, period_end, value, unit, source, source_url, form
+SELECT slug, concept, period_end, value, unit, source, source_url, form, accession
 FROM ranked
 WHERE rn = 1

@@ -32,6 +32,19 @@
 #       months: 6
 #       ...
 #
+# Optional, for any company (also `sec` or `esef`): `adjustments:`, one-off gains (+) or
+# losses (-) inside operating profit that EBITDA should leave out, which no filing tags:
+# disposals or remeasurements of businesses or non-current assets, and bargain purchases;
+# never restructuring or litigation (write-downs are added back from the filings already).
+# Per entry: period_end (the fiscal year end, as the annual report gives it), source_url,
+# one_off_gains, and a note saying what it is and where the report shows it. A file may give
+# only adjustments.
+#   adjustments:
+#     - period_end: 2025-12-31
+#       source_url: <the annual report>
+#       one_off_gains: 120
+#       note: gain on the sale of a subsidiary, in other operating income (note 7)
+#
 # Example: SAP SE, fiscal 2025, as filed in its annual report on Form 20-F.
 currency: EUR
 money_unit: millions

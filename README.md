@@ -49,7 +49,9 @@ exports/financials.json
    `marts` schema. `fin_annual` picks one value per concept and fiscal year (year-long periods only,
    in the reporting currency) and derives debt, operating margin, free cash flow and EBITDA. A
    fiscal year is any year with revenue or net income, so a company without revenue keeps its
-   years (revenue left empty).
+   years (revenue left empty). EBITDA adds back the write-downs inside operating profit
+   (goodwill, intangible and long-lived assets; `write_downs`), as the peers' figures typed
+   from their reports do, so a one-time write-down does not make a company look expensive.
    `fin_ttm` turns 10-Q filers' figures into trailing twelve months; companies that file none
    take Yahoo's last four quarters where Yahoo's fiscal year agrees with the annual report
    (`interim_ttm`), and keep the latest fiscal year otherwise. `price_stats` holds the latest close and the 52-week range.
@@ -92,6 +94,11 @@ A company whose interim reports no source reads (a half-year reporter Yahoo has 
 for, say) can get trailing figures the same way: type its latest interim period and the same
 period a year earlier under `interim:` in `financials/<slug>.yaml` (see the example's
 comments). They count as its own interim figures, like 10-Qs, and never enter the annual ones.
+
+One-off gains inside operating profit (a business sold, a bargain purchase) inflate EBITDA,
+and no filing tags them. Type them under `adjustments:` in `financials/<slug>.yaml` (a file
+may give only these), with a note on what each is; that year's EBITDA leaves them out, as
+the peers' typed figures do.
 
 ### Research notes
 
@@ -529,6 +536,10 @@ and the price providers. What remains worth knowing:
 - **Debt**: companies without borrowings usually tag no debt at all. The valuation counts
   missing debt as zero once cash is reported and exports `debt_reported` so the dashboard
   can mark it; `just gaps` still lists it. Lease liabilities are not counted as debt.
+  Filers tag borrowings at different levels (all borrowings, long-term debt with its current
+  portion, or non-current and current parts, with short-term borrowings and commercial paper
+  sometimes inside a total and sometimes beside it); `marts.balance_sheet` counts each
+  borrowing once, and only there.
 - **filings.xbrl.org lags**: it can take months after publication for an annual report to
   appear there, and some never do (it has added no Luxembourg filing since May 2025). When
   `just gaps` marks a year out of date, switch a company that also files a 20-F to `sec`, or
@@ -543,8 +554,10 @@ and the price providers. What remains worth knowing:
   (`basis = annual`). Within a TTM row, a figure without a trailing value keeps its annual
   value and `ttm_figures` lists the trailing ones. The operating margin, EBITDA and free
   cash flow never mix periods: each is trailing only when all its parts are, and the fiscal
-  year's otherwise. Yahoo's quarters never reach the decision
-  score: the multiples' history and the peer comparison use the reported figures.
+  year's otherwise. EBITDA is also the fiscal year's when that year has write-downs or typed
+  one-off gains, or the year to date has write-downs: a 10-Q's write-downs are detected,
+  never summed. Yahoo's quarters never reach the decision score: the multiples' history and
+  the peer comparison use the reported figures.
 - **Companies without revenue** (a clinical-stage biotech, an early-stage developer) have
   their fiscal years and trailing net income, but no multiple: P/E and EV/EBITDA need a
   profit, EV/Sales needs sales. Their decision score therefore gives no verdict until they

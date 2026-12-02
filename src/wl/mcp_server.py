@@ -55,7 +55,9 @@ TABLES = {
     "price_stats": "one row per company: latest close and 52-week range, quote currency",
     "fx_latest": "latest ECB rate per currency as units per 1 EUR",
     "fin_annual_long": "one row per company, fiscal year end and concept: the value chosen",
-    "fin_annual": "one row per company and fiscal year, reporting currency, full units",
+    "fin_annual": "one row per company and fiscal year, reporting currency, full units; "
+    "ebitda adds back write_downs (impairments inside operating profit) and leaves out "
+    "one_off_gains (typed in financials/<slug>.yaml)",
     "fin_ttm": "one row per company: trailing twelve months where interim figures allow "
     "(basis 'ttm'), otherwise the latest fiscal year (basis 'annual'); ttm_figures lists the "
     "figures that are trailing, the rest are the fiscal year's; ttm_source filed (10-Qs) or "
@@ -65,6 +67,8 @@ TABLES = {
     "problem says why a line is not used",
     "raw_statement_figures": "Yahoo's quarterly (months 3) and fiscal-year (months 12) "
     "revenue, operating income, net income and D&A, per line (tag); reporting currency",
+    "balance_sheet": "one row per company, date and basis (annual report or interim): cash and "
+    "debt in the reporting currency, worked out once for fin_annual and fin_ttm",
     "fin_gaps": "companies whose latest fiscal year misses concepts (missing is a list)",
     "valuation": "one row per company: ratios on fin_ttm; money in the reporting currency "
     "except price and market_cap_quote (quote currency) and market_cap_eur (EUR); full units",

@@ -59,6 +59,12 @@
   build) is history: never rewrite past days and never delete it with a company. Outcomes,
   the track record and the backtest are derived in the marts. When what a part's points mean
   changes, raise `scale_version` in `score_parts.sql`.
+- A company's cash and debt are worked out once, in `marts.balance_sheet` (annual report dates
+  and interim period ends); `fin_annual` and `fin_ttm` read it, never their own formula.
+- EBITDA adds back the write-downs inside operating profit (`fin_annual.write_downs`) and leaves
+  out one-off gains typed under `adjustments:` (`one_off_gains`), as the peers' typed EBITDA
+  does. Never map non-operating impairments (investments, equity-method stakes, credit
+  losses, inventory) to the impairment concepts.
 - SQLMesh rewrites `concat_ws` so that one NULL part empties the whole string; build such
   text with `CASE ... ELSE '' END` parts instead.
 - `make_client` sends `sec_user_agent` (a name and email) to SEC hosts only; every other host

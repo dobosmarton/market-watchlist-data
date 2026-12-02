@@ -12,16 +12,20 @@ as it does from 10-Qs; they never enter the annual figures.
 A company with ``financials: sec`` or ``esef`` can have a file too: ``WithManualYears`` adds
 its years to the filed facts, for years the filings do not cover yet (a spin-off's last year
 before its first annual report). Filed figures outrank typed ones wherever both give a year.
+
+Any file can also give ``adjustments:``, a fiscal year's one-off gains inside operating profit
+(``Concept.ONE_OFF_GAINS``), which no filing tags: they apply beside the filed figures and
+come off that year's EBITDA.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from wl.concepts import INSTANTS, MANUAL_TAXONOMY, Concept
 from wl.models import Fact
@@ -38,32 +42,21 @@ INTERIM = "interim"  # the form of a typed interim period's facts
 _SCALE = {"units": 1.0, "thousands": 1e3, "millions": 1e6}
 _SHARE_CONCEPTS = frozenset({Concept.SHARES_DILUTED})
 _MONTHS_PER_YEAR = 12
+# the fields of a typed period that are not figures; every other field is a concept
+_NOT_FIGURES = frozenset({"period_end", "source_url", "months", "note"})
 
 
-class _Figures(BaseModel):
-    """A period's figures; the keys are the concept names from ``concepts.py``."""
+class _Entry(BaseModel):
+    """What every entry of the file gives: where its period ends and the report it is from."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     period_end: date
     source_url: str
-    revenue: float
-    op_income: float | None = None
-    net_income: float  # attributable to owners of the parent
-    cfo: float | None = None
-    capex: float | None = None
-    dna: float | None = None
-    cash: float | None = None
-    debt_total: float | None = None  # borrowings, excluding lease liabilities
-    debt_noncurrent: float | None = None
-    debt_current: float | None = None
 
 
-class _Year(_Figures):
-    """One fiscal year."""
-
-    shares_diluted: float | None = None  # diluted weighted average
-    eps_diluted: float | None = None  # in currency units, never scaled
+class _FiscalYear(_Entry):
+    """An entry for a whole fiscal year, as the annual report gives it."""
 
     @property
     def start(self) -> date:
@@ -76,6 +69,28 @@ class _Year(_Figures):
     @property
     def form(self) -> str:
         return SOURCE
+
+
+class _Figures(_Entry):
+    """A period's figures; the keys are the concept names from ``concepts.py``."""
+
+    revenue: float
+    op_income: float | None = None
+    net_income: float  # attributable to owners of the parent
+    cfo: float | None = None
+    capex: float | None = None
+    dna: float | None = None
+    cash: float | None = None
+    debt_total: float | None = None  # borrowings, excluding lease liabilities
+    debt_noncurrent: float | None = None
+    debt_current: float | None = None
+
+
+class _Year(_Figures, _FiscalYear):
+    """One fiscal year."""
+
+    shares_diluted: float | None = None  # diluted weighted average
+    eps_diluted: float | None = None  # in currency units, never scaled
 
 
 class _Interim(_Figures):
@@ -96,14 +111,32 @@ class _Interim(_Figures):
         return INTERIM
 
 
+class _Adjustment(_FiscalYear):
+    """A fiscal year's one-off gains (+) or losses (-) inside operating profit, with why."""
+
+    one_off_gains: float
+    note: str = Field(min_length=1)
+
+
+type _Period = _Year | _Interim | _Adjustment
+
+
 class _Report(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     currency: str = Field(pattern=r"^[A-Z]{3}$")
     money_unit: Literal["units", "thousands", "millions"]
     shares_unit: Literal["units", "thousands", "millions"]
-    years: tuple[_Year, ...] = Field(min_length=1)
+    years: tuple[_Year, ...] = ()
     interim: tuple[_Interim, ...] = ()
+    adjustments: tuple[_Adjustment, ...] = ()
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> Self:
+        if not (self.years or self.interim or self.adjustments):
+            msg = "the file gives no years, interim periods or adjustments"
+            raise ValueError(msg)
+        return self
 
 
 class ManualProvider:
@@ -147,7 +180,7 @@ def parse_report(company: Company, path: Path) -> list[Fact]:
         msg = f"{path}: {exc}"
         raise ProviderError(msg) from exc
     _check(company, report, path)
-    periods = (*report.years, *report.interim)
+    periods: tuple[_Period, ...] = (*report.years, *report.interim, *report.adjustments)
     return [fact for period in periods for fact in _facts(company, report, period, path)]
 
 
@@ -155,10 +188,11 @@ def _check(company: Company, report: _Report, path: Path) -> None:
     if report.currency != company.reporting_ccy:
         msg = f"{path}: currency {report.currency} is not reporting_ccy {company.reporting_ccy}"
         raise ProviderError(msg)
-    for year in report.years:
-        if year.period_end.month != company.fiscal_year_end_month:
+    fiscal_years: tuple[_FiscalYear, ...] = (*report.years, *report.adjustments)
+    for entry in fiscal_years:
+        if entry.period_end.month != company.fiscal_year_end_month:
             msg = (
-                f"{path}: period_end {year.period_end} does not end in fiscal_year_end_month "
+                f"{path}: period_end {entry.period_end} does not end in fiscal_year_end_month "
                 f"{company.fiscal_year_end_month}"
             )
             raise ProviderError(msg)
@@ -194,9 +228,9 @@ def _a_year_apart(period: _Interim, other: _Interim) -> bool:
     )
 
 
-def _facts(company: Company, report: _Report, period: _Year | _Interim, path: Path) -> list[Fact]:
+def _facts(company: Company, report: _Report, period: _Period, path: Path) -> list[Fact]:
     """Turn one typed period into facts: flows over the period, instants at its end."""
-    values = period.model_dump(exclude={"period_end", "source_url", "months"}, exclude_none=True)
+    values = period.model_dump(exclude=set(_NOT_FIGURES), exclude_none=True)
     facts: list[Fact] = []
     for name, value in values.items():
         concept = Concept(name)
