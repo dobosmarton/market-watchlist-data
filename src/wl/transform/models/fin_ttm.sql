@@ -147,7 +147,9 @@ combined AS (
         y.ccy,
         y.period_end AS fiscal_year_end,
         t.ttm_end,
-        t.revenue IS NOT NULL AS revenue_is_ttm,
+        -- trailing when revenue is; a company without revenue, when its net income is
+        t.revenue IS NOT NULL OR (y.revenue IS NULL AND t.net_income IS NOT NULL)
+            AS is_ttm,
         coalesce(t.revenue, y.revenue) AS revenue,
         coalesce(t.op_income, y.op_income) AS op_income,
         coalesce(t.net_income, y.net_income) AS net_income,
@@ -189,8 +191,8 @@ combined AS (
 )
 SELECT
     slug,
-    CASE WHEN revenue_is_ttm THEN 'ttm' ELSE 'annual' END AS basis,
-    CASE WHEN revenue_is_ttm THEN ttm_end ELSE fiscal_year_end END AS period_end,
+    CASE WHEN is_ttm THEN 'ttm' ELSE 'annual' END AS basis,
+    CASE WHEN is_ttm THEN ttm_end ELSE fiscal_year_end END AS period_end,
     fiscal_year_end,
     ccy,
     revenue,

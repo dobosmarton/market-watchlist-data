@@ -47,7 +47,9 @@ exports/financials.json
    stored yet are fetched.
 2. **Marts** (`wl build`, also run by `refresh` and `export`). SQLMesh builds the views in the
    `marts` schema. `fin_annual` picks one value per concept and fiscal year (year-long periods only,
-   in the reporting currency) and derives debt, operating margin, free cash flow and EBITDA.
+   in the reporting currency) and derives debt, operating margin, free cash flow and EBITDA. A
+   fiscal year is any year with revenue or net income, so a company without revenue keeps its
+   years (revenue left empty).
    `fin_ttm` turns 10-Q filers' figures into trailing twelve months; companies that file none
    take Yahoo's last four quarters where Yahoo's fiscal year agrees with the annual report
    (`interim_ttm`), and keep the latest fiscal year otherwise. `price_stats` holds the latest close and the 52-week range.
@@ -543,6 +545,10 @@ and the price providers. What remains worth knowing:
   cash flow never mix periods: each is trailing only when all its parts are, and the fiscal
   year's otherwise. Yahoo's quarters never reach the decision
   score: the multiples' history and the peer comparison use the reported figures.
+- **Companies without revenue** (a clinical-stage biotech, an early-stage developer) have
+  their fiscal years and trailing net income, but no multiple: P/E and EV/EBITDA need a
+  profit, EV/Sales needs sales. Their decision score therefore gives no verdict until they
+  have sales; the thesis and the industry readings still count.
 - **Insider trades**: the first `refresh insiders` fetches a year of Form 4s, one request
   each at most ten a second (about two minutes for 300); later runs fetch only new ones. An
   amended Form 4 (4/A) replaces the original's lines for the same person and day. Most US

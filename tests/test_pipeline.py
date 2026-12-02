@@ -19,6 +19,7 @@ from .conftest import (
     H1_2024,
     H1_2025,
     acme_facts,
+    acme_prior_year,
     half_year,
     make_company,
     manual_fact,
@@ -195,6 +196,64 @@ def test_ttm_keeps_the_annual_value_without_last_years_comparative(loaded: Store
         loaded, "SELECT basis, period_end, revenue, net_income FROM fin_ttm WHERE slug = 'acme'"
     )
     assert (basis, period_end, revenue, net_income) == ("annual", date(2024, 12, 31), 2e9, 1.4e8)
+
+
+# ---------------------------------------------------------------- companies without revenue
+FY_2024 = (date(2024, 1, 1), date(2024, 12, 31))
+
+
+def test_a_company_without_revenue_still_has_its_fiscal_years(loaded: Store) -> None:
+    loaded.replace_facts("acme", acme_facts(without="Revenues"))
+    assert one(loaded, "SELECT period_end, revenue, net_income, op_margin_pct FROM fin_annual") == (
+        FY_2024[1],
+        None,
+        1e8,
+        None,
+    )
+
+
+def test_net_income_for_another_12_month_span_adds_no_second_year(loaded: Store) -> None:
+    # as after a change of fiscal year end: twelve months to November beside the December year
+    other_span = us_fact("NetIncomeLoss", 9e7, start=date(2023, 12, 1), end=date(2024, 11, 30))
+    loaded.replace_facts("acme", [*acme_facts(), other_span])
+    assert loaded.query("SELECT period_end FROM fin_annual") == [{"period_end": FY_2024[1]}]
+
+
+def test_a_year_without_revenue_after_one_with_revenue_raises_no_revenue_signal(
+    loaded: Store,
+) -> None:
+    loaded.replace_facts("acme", [*acme_facts(without="Revenues"), *acme_prior_year()])
+    assert (
+        loaded.query("SELECT kind FROM signals WHERE slug = 'acme' AND category = 'fundamental'")
+        == []
+    )
+
+
+def test_trailing_net_income_makes_a_company_without_revenue_trailing(loaded: Store) -> None:
+    interim = [fact for fact in half_year() if fact.tag != "Revenues"]
+    loaded.replace_facts("acme", [*acme_facts(without="Revenues"), *interim])
+    assert one(
+        loaded, "SELECT basis, period_end, revenue, net_income FROM fin_ttm WHERE slug = 'acme'"
+    ) == ("ttm", H1_2025[1], None, 1.4e8)
+
+
+INCLUDING_TAX = "RevenueFromContractWithCustomerIncludingAssessedTax"
+EXCLUDING_TAX = "RevenueFromContractWithCustomerExcludingAssessedTax"
+
+
+@pytest.mark.parametrize(
+    ("revenue_tags", "revenue"),
+    [({INCLUDING_TAX: 2.1e9}, 2.1e9), ({INCLUDING_TAX: 2.1e9, EXCLUDING_TAX: 2e9}, 2e9)],
+    ids=["only including assessed tax", "excluding assessed tax wins"],
+)
+def test_revenue_including_assessed_tax_counts_when_it_is_the_only_one(
+    loaded: Store, revenue_tags: dict[str, float], revenue: float
+) -> None:
+    filed = [
+        us_fact(tag, value, start=FY_2024[0], end=FY_2024[1]) for tag, value in revenue_tags.items()
+    ]
+    loaded.replace_facts("acme", [*acme_facts(without="Revenues"), *filed])
+    assert one(loaded, "SELECT revenue FROM fin_annual") == (revenue,)
 
 
 def first_halves(tag: str, this_year: float, last_year: float) -> list[Fact]:

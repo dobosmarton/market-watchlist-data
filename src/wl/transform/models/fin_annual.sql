@@ -4,11 +4,24 @@ MODEL (
 );
 
 -- One row per company and fiscal year with the mapped concepts in the reporting currency.
-WITH flows AS (
-    -- fiscal years are anchored on the period end of the revenue line
-    SELECT DISTINCT slug, period_end
-    FROM marts.fin_annual_long
-    WHERE concept = 'revenue'
+WITH revenue_years AS (
+    SELECT DISTINCT slug, period_end FROM marts.fin_annual_long WHERE concept = 'revenue'
+),
+flows AS (
+    -- fiscal years are anchored on the period end of the revenue line, and of the net income
+    -- line where no revenue year ends within 11 months (one fiscal year): a company without
+    -- revenue (a clinical-stage biotech) still has its years, while a net income for another
+    -- 12-month span (a changed fiscal year end) adds no second year. Revenue stays null there,
+    -- never 0, which would read as a fall to nothing.
+    SELECT slug, period_end FROM revenue_years
+    UNION
+    SELECT n.slug, n.period_end
+    FROM marts.fin_annual_long AS n
+    WHERE n.concept = 'net_income'
+      AND NOT EXISTS (
+          SELECT 1 FROM revenue_years AS r
+          WHERE r.slug = n.slug AND abs(date_diff('day', r.period_end, n.period_end)) < 335
+      )
 ),
 wide AS (
     SELECT

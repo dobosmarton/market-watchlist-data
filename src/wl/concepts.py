@@ -52,6 +52,8 @@ TAGS: dict[Concept, list[tuple[str, str]]] = {
     Concept.REVENUE: [
         ("us-gaap", "Revenues"),
         ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"),
+        # the gross figure, for filers that tag only it; the net one above wins where both are
+        ("us-gaap", "RevenueFromContractWithCustomerIncludingAssessedTax"),
         ("us-gaap", "SalesRevenueNet"),
         ("ifrs-full", "Revenue"),
         ("ifrs-full", "RevenueFromContractsWithCustomers"),
