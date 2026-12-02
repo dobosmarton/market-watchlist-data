@@ -237,6 +237,8 @@ class Peer(_Record):
     rep_cash: float | None
     rep_debt: float | None
     rep_associates: float | None
+    rep_short_term_investments: float | None
+    rep_one_off_gains: float | None
     rep_source_url: str | None
 
 

@@ -132,10 +132,14 @@ CREATE TABLE IF NOT EXISTS raw_peers (
     excluded VARCHAR, value DOUBLE, value_source_url VARCHAR, value_as_of DATE,
     rep_period_end DATE, rep_ccy VARCHAR, rep_revenue DOUBLE, rep_ebitda DOUBLE,
     rep_net_income DOUBLE, rep_cash DOUBLE, rep_debt DOUBLE, rep_associates DOUBLE,
+    rep_short_term_investments DOUBLE, rep_one_off_gains DOUBLE,
     rep_source_url VARCHAR,
     fetched_at TIMESTAMP NOT NULL,
     PRIMARY KEY (industry, symbol)
 );
+-- columns added since the table was first created; a store made before gets them here
+ALTER TABLE raw_peers ADD COLUMN IF NOT EXISTS rep_short_term_investments DOUBLE;
+ALTER TABLE raw_peers ADD COLUMN IF NOT EXISTS rep_one_off_gains DOUBLE;
 CREATE TABLE IF NOT EXISTS raw_industry_evidence (
     industry VARCHAR NOT NULL, kind VARCHAR NOT NULL, seq INTEGER NOT NULL,
     claim VARCHAR NOT NULL, date DATE NOT NULL, source_url VARCHAR NOT NULL,

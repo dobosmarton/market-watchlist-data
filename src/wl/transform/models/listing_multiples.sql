@@ -13,9 +13,11 @@ MODEL (
 --             one set per industry file that lists the peer (industry is set for these only)
 -- Both are priced at today's market cap (raw_listing_figures), converted into the figures'
 -- currency at the latest ECB rates; a listing that trades in that currency needs no rate (the
--- ECB publishes none for some, such as TWD). The enterprise value adds debt, takes off cash
--- and equity-accounted stakes, whose profit EBITDA leaves out. A multiple on a loss or a
--- negative EBITDA is empty.
+-- ECB publishes none for some, such as TWD). The enterprise value adds debt, takes off cash,
+-- short-term investments (typed for peers; a data source's cash includes them already) and
+-- equity-accounted stakes, whose profit EBITDA leaves out. A peer's typed one-off gains come
+-- off its EBITDA, as ours do (marts.fin_annual). A multiple on a loss or a negative EBITDA is
+-- empty.
 WITH metrics AS (
     SELECT * FROM (VALUES ('ev_ebitda'), ('pe'), ('ev_sales')) AS t(metric)
 ),
@@ -28,15 +30,15 @@ figures AS (
     SELECT
         symbol, CAST(NULL AS VARCHAR) AS industry, 'ttm' AS basis, source,
         fin_ccy AS ccy, revenue, ebitda, net_income, cash, debt,
-        CAST(NULL AS DOUBLE) AS associates
+        CAST(NULL AS DOUBLE) AS associates, CAST(NULL AS DOUBLE) AS short_term_investments
     FROM main.raw_listing_figures
 
     UNION ALL
 
     SELECT
         symbol, industry, 'reported', 'report',
-        rep_ccy, rep_revenue, rep_ebitda, rep_net_income, rep_cash, rep_debt,
-        rep_associates
+        rep_ccy, rep_revenue, rep_ebitda - coalesce(rep_one_off_gains, 0), rep_net_income,
+        rep_cash, rep_debt, rep_associates, rep_short_term_investments
     FROM main.raw_peers
     WHERE rep_period_end IS NOT NULL
 ),
@@ -59,7 +61,8 @@ priced AS (
 valued AS (
     SELECT
         *,
-        market_cap + coalesce(debt, 0) - cash - coalesce(associates, 0) AS enterprise_value
+        market_cap + coalesce(debt, 0) - cash - coalesce(short_term_investments, 0)
+            - coalesce(associates, 0) AS enterprise_value
     FROM priced
 )
 

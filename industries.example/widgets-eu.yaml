@@ -25,12 +25,17 @@ peers:
       ccy: GBP                 # figures (the company on its own report too) instead of
       unit: millions           # Yahoo's, whose EBITDA follows other definitions for some
       revenue: 1250            # companies. The multiple uses today's market cap.
-      ebitda: 210              # operating profit + depreciation and amortisation
+      ebitda: 210              # operating profit + D&A + write-downs (impairments)
       net_income: 95           # attributable to the parent's shareholders
-      cash: 120
-      debt: 380                # borrowings, without lease liabilities
+      cash: 120                # cash and cash equivalents
+      debt: 380                # borrowings, short-term ones included; without lease liabilities
       associates: 40           # optional: equity-accounted investments at book value; they
                                # come off the enterprise value (type them when large)
+      short_term_investments: 60   # optional: deposits and securities held as cash outside
+                               # cash and equivalents; they come off the enterprise value
+      one_off_gains: 15        # optional: gains (+) or losses (-) inside operating profit
+                               # from disposals or remeasurements of businesses or assets,
+                               # and bargain purchases; they come off the EBITDA
       source_url: https://example.com/gadget-annual-report-2025
   - name: Sprocket SA
     yahoo: SPR.PA

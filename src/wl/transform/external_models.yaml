@@ -170,6 +170,8 @@
     rep_cash: DOUBLE
     rep_debt: DOUBLE
     rep_associates: DOUBLE
+    rep_short_term_investments: DOUBLE
+    rep_one_off_gains: DOUBLE
     rep_source_url: VARCHAR
     fetched_at: TIMESTAMP
 - name: main.raw_industry_evidence

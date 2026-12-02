@@ -227,6 +227,23 @@ def test_equity_accounted_stakes_come_off_a_peers_enterprise_value(
     assert compared(loaded)["peer_median"] == pytest.approx(12.0)  # (1,200 - 600) / 50
 
 
+def test_short_term_investments_come_off_a_peers_enterprise_value(
+    loaded: Store, tmp_path: Path
+) -> None:
+    peers = reported_peers(50.0, 50.0, 50.0, short_term_investments=600.0)
+    with_industry(loaded, tmp_path, peers=peers)
+    with_peers(loaded, 5.0, 5.0, 5.0)
+
+    assert compared(loaded)["peer_median"] == pytest.approx(12.0)  # (1,200 - 600) / 50
+
+
+def test_a_peers_one_off_gains_come_off_its_ebitda(loaded: Store, tmp_path: Path) -> None:
+    with_industry(loaded, tmp_path, peers=reported_peers(50.0, 50.0, 50.0, one_off_gains=10.0))
+    with_peers(loaded, 5.0, 5.0, 5.0)
+
+    assert compared(loaded)["peer_median"] == pytest.approx(30.0)  # 1,200 / (50 - 10)
+
+
 def test_a_spin_off_without_an_annual_share_count_is_valued_on_its_trailing_filings(
     loaded: Store, tmp_path: Path
 ) -> None:

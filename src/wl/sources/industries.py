@@ -51,12 +51,15 @@ class _ReportFields(TypedDict):
     rep_cash: float | None
     rep_debt: float | None
     rep_associates: float | None
+    rep_short_term_investments: float | None
+    rep_one_off_gains: float | None
     rep_source_url: str | None
 
 
 _NO_REPORT = _ReportFields(
     rep_period_end=None, rep_ccy=None, rep_revenue=None, rep_ebitda=None, rep_net_income=None,
-    rep_cash=None, rep_debt=None, rep_associates=None, rep_source_url=None,
+    rep_cash=None, rep_debt=None, rep_associates=None, rep_short_term_investments=None,
+    rep_one_off_gains=None, rep_source_url=None,
 )  # fmt: skip
 
 
@@ -99,13 +102,20 @@ class _Reported(_Strict):
     ccy: str = Field(pattern=r"^[A-Z]{3}$")
     unit: _Unit
     revenue: float | None = None
-    ebitda: float | None = None  # operating profit plus depreciation and amortisation
+    ebitda: float | None = None  # operating profit plus D&A and write-downs
     net_income: float | None = None  # attributable to the parent's shareholders
     cash: float | None = None  # needed for EV/EBITDA and EV/Sales, not for P/E
-    debt: float | None = None  # borrowings, without lease liabilities
+    # borrowings (short-term ones and commercial paper included), without lease liabilities
+    debt: float | None = None
     # equity-accounted investments at book value: the market cap includes them while EBITDA
     # leaves their profit out, so they come off the enterprise value
     associates: float | None = None
+    # deposits and securities held as cash outside cash and equivalents; they come off the
+    # enterprise value as cash does
+    short_term_investments: float | None = None
+    # gains (+) or losses (-) inside operating profit from disposals or remeasurements of
+    # businesses or non-current assets, and bargain purchases; they come off the EBITDA
+    one_off_gains: float | None = None
     source_url: str = Field(pattern=_URL)
 
     def peer_fields(self) -> _ReportFields:
@@ -118,6 +128,8 @@ class _Reported(_Strict):
             rep_cash=self._in_units(self.cash),
             rep_debt=self._in_units(self.debt),
             rep_associates=self._in_units(self.associates),
+            rep_short_term_investments=self._in_units(self.short_term_investments),
+            rep_one_off_gains=self._in_units(self.one_off_gains),
             rep_source_url=self.source_url,
         )
 

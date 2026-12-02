@@ -4,6 +4,7 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+import duckdb
 import httpx
 import pytest
 import respx
@@ -15,13 +16,15 @@ from wl.sources import damodaran
 from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.sources.industries import load_industries, parse_industry
 from wl.sources.yahoo_figures import parse_figures
+from wl.store import Store
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from wl.config import Watchlist
     from wl.models import IndustryFile
-    from wl.store import Row, Store
+    from wl.settings import Settings
+    from wl.store import Row
 
 EXAMPLE = Path(__file__).parents[1] / "industries.example" / "widgets-eu.yaml"
 TODAY = date(2026, 11, 28)
@@ -52,6 +55,17 @@ def compared(store: Store) -> Row:
 
 
 # ---------------------------------------------------------------- the files
+def test_an_older_store_gets_the_new_peer_columns(settings: Settings) -> None:
+    settings.data_dir.mkdir(parents=True)
+    with duckdb.connect(str(settings.db_path)) as con:  # raw_peers before the report fields
+        con.execute("CREATE TABLE raw_peers (industry VARCHAR, symbol VARCHAR, rep_cash DOUBLE)")
+    with Store.open(settings) as store:
+        rows = store.query(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'raw_peers'"
+        )
+    assert {"rep_short_term_investments", "rep_one_off_gains"} <= {r["column_name"] for r in rows}
+
+
 def test_the_example_file_loads() -> None:
     file = parse_industry(EXAMPLE)
     industry = file.industry
@@ -64,6 +78,7 @@ def test_the_example_file_loads() -> None:
     assert [m.slug for m in file.members] == ["euro-co"]
     gadget = file.peers[1]
     assert (gadget.rep_ccy, gadget.rep_ebitda, gadget.rep_associates) == ("GBP", 210e6, 40e6)
+    assert (gadget.rep_short_term_investments, gadget.rep_one_off_gains) == (60e6, 15e6)
     assert [(p.symbol, p.value, p.excluded is not None) for p in file.peers] == [
         ("WID.DE", None, False), ("GAD.L", None, False), ("SPR.PA", 9.5, False),
         ("COG.HE", None, True),

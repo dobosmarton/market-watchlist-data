@@ -184,8 +184,9 @@ What feeds it:
   stock quoted in one currency that reports in another. Yahoo's EBITDA also follows other
   definitions for some companies, so a peer can carry a `reported:` block of figures from
   its annual report. Once three peers in an industry have one, the industry is compared on
-  reported figures (today's market cap over the reported year; equity-accounted stakes,
-  when typed, come off the enterprise value), the company on its own latest annual report,
+  reported figures (today's market cap over the reported year; equity-accounted stakes
+  and short-term investments, when typed, come off the enterprise value, and typed one-off
+  gains off the EBITDA, as ours do), the company on its own latest annual report,
   or on its trailing filings when no annual report gives today's share count, as after a
   spin-off. Until then the comparison on trailing figures counts only where the company's
   trailing multiple is within 25% of its own report (`peer_valuation.trusted`). With too few
