@@ -368,6 +368,13 @@ just export                 # exports/valuation.json, exports/financials.json
 `just refresh prices` (or `fx`, `financials`, `filings`, `insiders`) runs one job. Explore the data with
 `duckdb data/watchlist.duckdb` and `SELECT * FROM valuation`.
 
+To refresh every day on a Mac, `just schedule` installs a launchd job that runs `wl refresh`
+from this checkout at 07:00 local time, after New York's close and before Europe opens
+(`just schedule 6` picks another hour). A Mac asleep at that hour runs it when it wakes. It
+logs to `~/Library/Logs/watchlist-data/refresh.log`; `just unschedule` removes it. The track
+record measures each company's last logged score of a month, and a month without a refresh
+cannot be logged afterwards.
+
 With Docker: `docker compose run --rm refresh`, then `docker compose run --rm export`. The
 watchlist is not baked into the image; compose mounts your `watchlist.yaml`. The same image runs
 on a Mac and on a VPS.
@@ -444,6 +451,7 @@ financials.example/     a hand-entered financials file; copies go in financials/
 research.example/       a research notes file; copies go in research/ (gitignored)
 trades.example.yaml     example trades; copy to trades.yaml (gitignored) and list your own
 industries.example/     an industry file; copies go in industries/ (gitignored)
+launchd/refresh.plist   the daily refresh job `just schedule` installs on macOS
 src/wl/
   config.py             typed watchlist model (Pydantic)
   settings.py           WL_* environment settings

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  A daily `wl refresh` on macOS. `just schedule` fills in the @...@ placeholders and loads it
+  into ~/Library/LaunchAgents; `just unschedule` takes it out. A Mac asleep at the hour runs it
+  when it wakes.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>@LABEL@</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>@UV@</string>
+        <string>run</string>
+        <string>wl</string>
+        <string>refresh</string>
+    </array>
+    <!-- settings, .env and the private files are read relative to the checkout -->
+    <key>WorkingDirectory</key>
+    <string>@REPO@</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>@PATH@</string>
+    </dict>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>@HOUR@</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>@LOGS@/refresh.log</string>
+    <key>StandardErrorPath</key>
+    <string>@LOGS@/refresh.log</string>
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>
