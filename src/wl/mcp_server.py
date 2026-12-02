@@ -781,7 +781,8 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         or holding_mixed when a review moved the thesis of a company we held, holding_check_*
         when one of its checks failed or only partly passed, holding_down and holding_up for a
         holding 15% below or 30% above its cost) and score (the decision score's verdict, buy
-        or sell, as a standing row; see `scores`). url links the filing, announcement or
+        or sell, or research for a company that would score buy once a research round forms
+        our view, as a standing row; see `scores`). url links the filing, announcement or
         source.
         held is true on every row of a company we hold shares of, and those rows come first;
         held=true lists only them ("anything I should act on?"), held=false the rest.
@@ -833,11 +834,12 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         for a company the owner holds and for one they do not. It weighs five parts, each a
         fair comparison: our thesis (30%), today's multiple against the company's own history
         (25%), against its industry's peers (20%), the industry's long-term trend (15%) and
-        its hype cycle (10%, peak hype counts against). A weakened thesis never scores buy.
-        coverage_pct says how much of the weight had data; a verdict needs the thesis and one
-        valuation part. reasons are the two parts that move the score most. It is a screen
-        on our research and filed figures, not a finished valuation; for the full picture of
-        one company: `score`.
+        its hype cycle (10%, peak hype counts against). Buy needs a view our research has
+        formed: an open or weakened thesis never scores it, and an open one that would says
+        "research first" in action. coverage_pct says how much of the weight had data; a
+        verdict needs the thesis and one valuation part. reasons are the two parts that move
+        the score most. It is a screen on our research and filed figures, not a finished
+        valuation; for the full picture of one company: `score`.
         """
         return read(scores_of)
 

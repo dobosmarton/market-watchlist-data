@@ -323,13 +323,14 @@ found AS (
     WHERE o.gain_pct <= l.holding_down_limit OR o.gain_pct >= l.holding_up_limit
 
     UNION ALL
-    -- the decision score's verdict, for the companies it says to act on
+    -- the decision score's verdict, for the companies it says to act on, and the ones that
+    -- would score buy once our research forms a view
     SELECT
-        slug, as_of, 'score', verdict,
+        slug, as_of, 'score', CASE WHEN action = 'research first' THEN 'research' ELSE verdict END,
         printf('Score %d of 100: %s. %s', round(score)::INTEGER, action, reasons),
         score, TRUE, 'score', NULL
     FROM marts.scores
-    WHERE verdict IN ('buy', 'sell')
+    WHERE verdict IN ('buy', 'sell') OR action = 'research first'
 )
 SELECT
     s.slug,

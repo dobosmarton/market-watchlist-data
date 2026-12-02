@@ -160,9 +160,10 @@ company, never from the watchlist's own average:
 Each part scores from -2 to +2 with its reason in words; the score is 50 + 25 times their
 weighted average. A part without data is left out and its weight shared by the rest
 (`coverage_pct` says how much was present). From 65 the verdict is buy, up to 35 sell, hold
-between; a weakened thesis never scores buy, and without the thesis and one valuation part
-there is no verdict. The weights and thresholds sit at the top of
-`transform/models/score_parts.sql` and `scores.sql`.
+between. Buy needs a view your research has formed: an open or a weakened thesis never scores
+it, and an open one whose score reaches buy says "research first" instead (also a `research`
+row in the signals). Without the thesis and one valuation part there is no verdict. The
+weights and thresholds sit at the top of `transform/models/score_parts.sql` and `scores.sql`.
 
 What feeds it:
 

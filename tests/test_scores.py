@@ -344,6 +344,33 @@ def test_a_weakened_thesis_never_scores_buy(loaded: Store, tmp_path: Path) -> No
     assert (row["verdict"], row["gate"]) == ("hold", "a weakened thesis cannot score buy")
 
 
+def test_an_open_thesis_says_research_first_instead_of_buy(loaded: Store, tmp_path: Path) -> None:
+    with_notes(loaded, "open")  # thesis +0.5 (the check that passed)
+    with_industry(loaded, tmp_path)
+    with_peers(loaded, 36.0, 40.0, 50.0)  # peers +2.0
+
+    row = verdict(loaded)
+    (signal,) = loaded.query("SELECT kind, title FROM signals WHERE category = 'score'")
+
+    assert float(str(row["score"])) > 65  # 50 + 25 x (0.15 + 0.4) / 0.5
+    assert (row["verdict"], row["action"]) == ("hold", "research first")
+    assert str(row["gate"]).startswith("an open thesis cannot score buy")
+    assert signal["kind"] == "research"
+    assert str(signal["title"]).startswith("Score 78 of 100: research first. ")
+
+
+def test_an_open_thesis_below_buy_is_an_ordinary_hold(loaded: Store, tmp_path: Path) -> None:
+    with_notes(loaded, "open")
+    with_industry(loaded, tmp_path)
+    with_peers(loaded, 15.0, 18.333, 22.0)  # at the median: peers 0
+
+    row = verdict(loaded)
+
+    assert row["score"] == pytest.approx(57.5, abs=0.01)  # 50 + 25 x 0.15 / 0.5
+    assert (row["verdict"], row["gate"], row["action"]) == ("hold", None, "not buying now")
+    assert loaded.query("SELECT * FROM signals WHERE category = 'score'") == []
+
+
 def test_a_low_score_says_sell(loaded: Store, tmp_path: Path) -> None:
     with_notes(loaded, "weakened")
     with_industry(loaded, tmp_path)

@@ -5,11 +5,12 @@ MODEL (
 
 -- One decision score per company, 0 to 100 with 50 neutral: 50 + 25 x the weighted average
 -- of its parts (marts.score_parts), the weights of missing parts shared among the rest.
--- verdict: buy from buy_from, sell up to sell_to, hold between. Gates: a weakened thesis
--- never gets buy, and without the thesis and at least one valuation part (history or peers)
--- there is no verdict. coverage_pct is the share of the full weight the parts present carry.
--- action says the verdict in words for a company we hold and for one we do not. buy_from
--- and sell_to are the thresholds in use, logged with each score (score_log).
+-- verdict: buy from buy_from, sell up to sell_to, hold between. Gates: buy needs a view our
+-- research has formed, so an open or a weakened thesis never gets it (an open one that would
+-- score buy says research first), and without the thesis and at least one valuation part
+-- (history or peers) there is no verdict. coverage_pct is the share of the full weight the
+-- parts present carry. action says the verdict in words for a company we hold and for one we
+-- do not. buy_from and sell_to are the thresholds in use, logged with each score (score_log).
 WITH limits AS (
     SELECT
         50.0 AS neutral,          -- the score of a company whose parts average zero
@@ -49,7 +50,11 @@ gated AS (
                 THEN 'needs the thesis and at least one valuation part'
             WHEN s.score >= l.buy_from AND s.view = 'weakened'
                 THEN 'a weakened thesis cannot score buy'
-        END AS gate
+            WHEN s.score >= l.buy_from AND s.view = 'open'
+                THEN 'an open thesis cannot score buy: no research round has formed our view'
+        END AS gate,
+        s.has_thesis AND s.has_valuation AND s.score >= l.buy_from AND s.view = 'open'
+            AS research_first
     FROM scored AS s
     CROSS JOIN limits AS l
 ),
@@ -81,11 +86,14 @@ reasons AS (
 
 SELECT
     j.slug, c.name, j.score, j.verdict, j.gate, j.coverage_pct, j.parts, j.held, j.view,
-    CASE j.verdict
-        WHEN 'buy' THEN CASE WHEN j.held THEN 'consider adding' ELSE 'consider buying' END
-        WHEN 'sell' THEN CASE WHEN j.held THEN 'consider selling' ELSE 'avoid' END
-        WHEN 'hold' THEN CASE WHEN j.held THEN 'hold' ELSE 'not buying now' END
-        ELSE 'no verdict yet'
+    CASE
+        WHEN j.research_first THEN 'research first'
+        ELSE CASE j.verdict
+            WHEN 'buy' THEN CASE WHEN j.held THEN 'consider adding' ELSE 'consider buying' END
+            WHEN 'sell' THEN CASE WHEN j.held THEN 'consider selling' ELSE 'avoid' END
+            WHEN 'hold' THEN CASE WHEN j.held THEN 'hold' ELSE 'not buying now' END
+            ELSE 'no verdict yet'
+        END
     END AS action,
     r.reasons,
     (SELECT max(date) FROM main.raw_prices) AS as_of,
