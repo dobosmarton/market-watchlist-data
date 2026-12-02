@@ -25,7 +25,10 @@ annual AS (
     SELECT
         f.slug, f.period_end, f.ccy, f.revenue, f.net_income, f.ebitda,
         f.shares_diluted * b.basis_factor AS shares,
-        CASE WHEN f.cash IS NOT NULL THEN coalesce(f.debt, 0) - f.cash END AS net_debt,
+        CASE
+            WHEN f.cash IS NOT NULL
+                THEN coalesce(f.debt, 0) - f.cash - coalesce(f.short_term_investments, 0)
+        END AS net_debt,
         -- the average of this fiscal year and up to four before it
         avg(f.ebitda) OVER cycle AS ebitda_cycle,
         count(f.ebitda) OVER cycle AS cycle_years,

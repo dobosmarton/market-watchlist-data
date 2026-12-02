@@ -81,6 +81,7 @@ class _Figures(_Entry):
     capex: float | None = None
     dna: float | None = None
     cash: float | None = None
+    short_term_investments: float | None = None  # deposits and securities outside cash
     debt_total: float | None = None  # borrowings, excluding lease liabilities
     debt_noncurrent: float | None = None
     debt_current: float | None = None

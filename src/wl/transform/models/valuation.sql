@@ -9,6 +9,7 @@ MODEL (
 -- market_cap_eur puts every company in EUR so sizes compare across currencies.
 -- Companies without borrowings usually tag no debt at all, so missing debt counts as zero once
 -- cash is reported; debt_reported keeps that visible. Without cash there is no net debt or EV.
+-- Net debt takes off short-term investments as it does cash (marts.balance_sheet).
 WITH priced AS (
     SELECT
         c.slug, c.name, c.grp, c.quote_ccy, c.reporting_ccy,
@@ -18,9 +19,9 @@ WITH priced AS (
         s.price / fq.eur_rate AS price_eur,
         y.basis, y.period_end AS fin_period_end, y.ttm_source,
         y.revenue, y.op_income, y.net_income, y.fcf, y.ebitda,
-        y.cash, y.debt, y.shares_diluted, y.op_margin_pct,
+        y.cash, y.short_term_investments, y.debt, y.shares_diluted, y.op_margin_pct,
         y.debt IS NOT NULL AS debt_reported,
-        coalesce(y.debt, 0) - y.cash AS net_debt
+        coalesce(y.debt, 0) - y.cash - coalesce(y.short_term_investments, 0) AS net_debt
     FROM main.companies AS c
     LEFT JOIN marts.price_stats AS s USING (slug)
     LEFT JOIN marts.fin_ttm AS y USING (slug)

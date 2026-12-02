@@ -112,7 +112,7 @@ quarter_shares AS (
 ),
 quarter_end AS (
     -- the balance sheet (marts.balance_sheet) and the shares at the newest interim period end
-    SELECT n.slug, b.cash, b.debt, s.shares_diluted
+    SELECT n.slug, b.cash, b.short_term_investments, b.debt, s.shares_diluted
     FROM newest_quarter AS n
     LEFT JOIN marts.balance_sheet AS b
         ON b.slug = n.slug AND b.period_end = n.period_end AND b.basis = 'interim'
@@ -179,6 +179,10 @@ combined AS (
         coalesce(t.capex, y.capex) AS capex,
         coalesce(t.dna, y.dna) AS dna,
         coalesce(b.cash, y.cash) AS cash,
+        -- from the same balance sheet as cash
+        CASE
+            WHEN b.cash IS NOT NULL THEN b.short_term_investments ELSE y.short_term_investments
+        END AS short_term_investments,
         coalesce(b.debt, y.debt) AS debt,
         coalesce(b.shares_diluted, y.shares_diluted) AS shares_diluted,
         -- a figure worked out from two others never mixes periods: all its parts trailing, or
@@ -220,6 +224,7 @@ SELECT
     capex,
     dna,
     cash,
+    short_term_investments,
     debt,
     shares_diluted,
     op_margin_pct,

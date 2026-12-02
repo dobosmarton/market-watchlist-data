@@ -3,7 +3,8 @@ MODEL (
     kind VIEW
 );
 
--- Each company's cash and debt at each balance-sheet date, worked out in one place:
+-- Each company's cash, short-term investments and debt at each balance-sheet date, worked
+-- out in one place:
 -- basis 'annual' at the fiscal year ends of the annual reports (and typed years, as
 -- marts.fin_annual_long chooses them), basis 'interim' at the period ends of 10-Qs and typed
 -- interim periods. marts.fin_annual and marts.fin_ttm read it. Its concepts are the instants
@@ -14,6 +15,8 @@ MODEL (
 -- part is all current borrowings (debt_current_total) or the current portion of long-term
 -- debt plus short-term borrowings. A short-term borrowing tagged with the same value as the
 -- current portion is one item tagged twice and counts once.
+-- Short-term investments are a filer's own line for them (the largest, concepts.LARGEST_WINS),
+-- else its cash-and-short-term-investments line less its cash.
 WITH annual AS (
     SELECT slug, period_end, 'annual' AS basis, concept, value
     FROM marts.fin_annual_long
@@ -40,6 +43,9 @@ wide AS (
         period_end,
         basis,
         max(value) FILTER (WHERE concept = 'cash') AS cash,
+        max(value) FILTER (WHERE concept = 'short_term_investments') AS short_term_investments,
+        max(value) FILTER (WHERE concept = 'cash_and_short_term_investments')
+            AS cash_and_short_term_investments,
         max(value) FILTER (WHERE concept = 'debt_total') AS debt_total,
         max(value) FILTER (WHERE concept = 'debt_long_term') AS debt_long_term,
         max(value) FILTER (WHERE concept = 'debt_noncurrent') AS debt_noncurrent,
@@ -72,6 +78,13 @@ SELECT
     period_end,
     basis,
     cash,
+    coalesce(
+        short_term_investments,
+        CASE
+            WHEN cash_and_short_term_investments > cash
+                THEN cash_and_short_term_investments - cash
+        END
+    ) AS short_term_investments,
     debt_total,
     debt_noncurrent,
     debt_current,

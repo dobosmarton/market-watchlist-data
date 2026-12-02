@@ -46,6 +46,7 @@ wide AS (
         max(CASE WHEN l.concept = 'dna_impairment' THEN l.value END) AS dna_impairment,
         max(CASE WHEN l.concept = 'one_off_gains' THEN l.value END) AS one_off_gains,
         any_value(b.cash) AS cash,
+        any_value(b.short_term_investments) AS short_term_investments,
         any_value(b.debt_total) AS debt_total,
         any_value(b.debt_noncurrent) AS debt_noncurrent,
         any_value(b.debt_current) AS debt_current,

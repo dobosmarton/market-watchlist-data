@@ -12,6 +12,8 @@
 #   net_income      profit attributable to owners of the parent
 #   capex           purchases of property, plant and equipment (and intangibles, if combined)
 #   dna             depreciation and amortisation from the cash flow statement
+#   short_term_investments  deposits and securities held as cash outside cash and
+#                   equivalents (current only); net debt takes them off as it does cash
 #   debt_total      borrowings, excluding lease liabilities (or debt_noncurrent + debt_current)
 #   shares_diluted  diluted weighted average number of shares
 #   eps_diluted     diluted EPS in currency units (not scaled)

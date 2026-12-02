@@ -36,6 +36,8 @@ class Concept(StrEnum):
     IMPAIRMENT_TANGIBLE = "impairment_tangible"
     ONE_OFF_GAINS = "one_off_gains"
     CASH = "cash"
+    SHORT_TERM_INVESTMENTS = "short_term_investments"
+    CASH_AND_SHORT_TERM_INVESTMENTS = "cash_and_short_term_investments"
     DEBT_TOTAL = "debt_total"
     DEBT_LONG_TERM = "debt_long_term"
     DEBT_NONCURRENT = "debt_noncurrent"
@@ -51,6 +53,8 @@ class Concept(StrEnum):
 INSTANTS = frozenset(
     {
         Concept.CASH,
+        Concept.SHORT_TERM_INVESTMENTS,
+        Concept.CASH_AND_SHORT_TERM_INVESTMENTS,
         Concept.DEBT_TOTAL,
         Concept.DEBT_LONG_TERM,
         Concept.DEBT_NONCURRENT,
@@ -64,7 +68,12 @@ INSTANTS = frozenset(
 # Concepts whose tags are totals and parts of one another, filed side by side: the largest
 # value wins (all their tags share one priority), so a zero line or a part never hides a total.
 LARGEST_WINS = frozenset(
-    {Concept.IMPAIRMENT, Concept.IMPAIRMENT_INTANGIBLE, Concept.IMPAIRMENT_TANGIBLE}
+    {
+        Concept.IMPAIRMENT,
+        Concept.IMPAIRMENT_INTANGIBLE,
+        Concept.IMPAIRMENT_TANGIBLE,
+        Concept.SHORT_TERM_INVESTMENTS,
+    }
 )
 
 
@@ -189,6 +198,22 @@ TAGS: dict[Concept, list[tuple[str, str]]] = {
         ("us-gaap", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"),
         ("ifrs-full", "CashAndCashEquivalents"),
         ("us-gaap", "Cash"),  # for filers that tag only this; a part of the lines above otherwise
+    ],
+    # Deposits and securities held as cash outside cash and equivalents, current only; never
+    # equity stakes, long-term investments or catch-all financial-asset lines. Net debt takes
+    # them off as it does cash.
+    Concept.SHORT_TERM_INVESTMENTS: [
+        ("us-gaap", "ShortTermInvestments"),
+        ("us-gaap", "MarketableSecuritiesCurrent"),
+        ("us-gaap", "AvailableForSaleSecuritiesDebtSecuritiesCurrent"),
+        ("us-gaap", "DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent"),
+        ("ifrs-full", "CurrentInvestments"),
+        ("ifrs-full", "ShorttermDepositsNotClassifiedAsCashEquivalents"),
+    ],
+    # cash and short-term investments in one line: less cash, they are the short-term
+    # investments of a filer that tags no line of its own for them
+    Concept.CASH_AND_SHORT_TERM_INVESTMENTS: [
+        ("us-gaap", "CashCashEquivalentsAndShortTermInvestments"),
     ],
     # Debt comes in levels; marts.balance_sheet counts each borrowing once:
     # all borrowings (an IFRS total), or long-term debt with its current portion (a US total)

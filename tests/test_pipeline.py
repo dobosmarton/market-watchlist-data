@@ -287,6 +287,51 @@ def test_a_plain_cash_line_counts_when_it_is_the_only_one(
     assert one(loaded, "SELECT cash FROM fin_annual") == (cash,)
 
 
+SHORT_TERM_INVESTMENTS = {
+    "their own line": (US, {"ShortTermInvestments": 3e8}, 3e8),
+    "the largest of their lines": (
+        US, {"ShortTermInvestments": 3e8, "MarketableSecuritiesCurrent": 2e8}, 3e8),
+    "one line with cash, less the cash": (
+        US, {"CashCashEquivalentsAndShortTermInvestments": 9e8}, 4e8),
+    "IFRS current investments": (IFRS, {"CurrentInvestments": 1e8}, 1e8),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("taxonomy", "filed", "investments"),
+    list(SHORT_TERM_INVESTMENTS.values()),
+    ids=list(SHORT_TERM_INVESTMENTS),
+)
+def test_short_term_investments_are_read(
+    loaded: Store, taxonomy: str, filed: dict[str, float], investments: float
+) -> None:
+    lines = [year_end_2024(taxonomy, tag, value) for tag, value in filed.items()]
+    loaded.replace_facts("acme", [*acme_facts(), *lines])
+    assert one(loaded, "SELECT short_term_investments FROM fin_annual") == (investments,)
+
+
+INVESTMENTS_300M = year_end_2024(US, "ShortTermInvestments", 3e8)
+
+
+def test_short_term_investments_count_as_cash(loaded: Store) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), INVESTMENTS_300M])
+    # debt 1bn less cash 500m and short-term investments 300m
+    assert one(loaded, "SELECT net_debt FROM valuation") == (pytest.approx(2e8),)
+
+
+def test_short_term_investments_count_as_cash_against_the_own_history(loaded: Store) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), INVESTMENTS_300M])
+    today = one(loaded, "SELECT value FROM valuation_history WHERE latest AND metric = 'ev_ebitda'")
+    assert today == (pytest.approx((5e9 + 2e8) / 3e8),)
+
+
+def test_the_quarter_ends_short_term_investments_go_with_its_cash(loaded: Store) -> None:
+    at_the_half_year = quarterly_fact("ShortTermInvestments", 1e8, start=None, end=H1_2025[1])
+    loaded.replace_facts("acme", [*acme_facts(), *half_year(), INVESTMENTS_300M, at_the_half_year])
+    row = one(loaded, "SELECT cash, short_term_investments FROM fin_ttm WHERE slug = 'acme'")
+    assert row == (6e8, 1e8)
+
+
 @pytest.mark.parametrize(
     ("filed", "debt"),
     [

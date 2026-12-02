@@ -185,8 +185,8 @@ What feeds it:
   definitions for some companies, so a peer can carry a `reported:` block of figures from
   its annual report. Once three peers in an industry have one, the industry is compared on
   reported figures (today's market cap over the reported year; equity-accounted stakes
-  and short-term investments, when typed, come off the enterprise value, and typed one-off
-  gains off the EBITDA, as ours do), the company on its own latest annual report,
+  and short-term investments, when typed, come off the enterprise value as ours do, and
+  typed one-off gains off the EBITDA), the company on its own latest annual report,
   or on its trailing filings when no annual report gives today's share count, as after a
   spin-off. Until then the comparison on trailing figures counts only where the company's
   trailing multiple is within 25% of its own report (`peer_valuation.trusted`). With too few
@@ -543,6 +543,11 @@ and the price providers. What remains worth knowing:
   portion, or non-current and current parts, with short-term borrowings and commercial paper
   sometimes inside a total and sometimes beside it); `marts.balance_sheet` counts each
   borrowing once, and only there.
+- **Short-term investments** (deposits and securities held as cash outside cash and
+  equivalents) come off net debt as cash does, so a company holding most of its money in
+  them does not look dearer than one holding cash. A filer's own line counts (the largest,
+  where it tags several), else its cash-and-short-term-investments line less its cash;
+  long-term investments and equity stakes never do. Peers carry them when typed.
 - **filings.xbrl.org lags**: it can take months after publication for an annual report to
   appear there, and some never do (it has added no Luxembourg filing since May 2025). When
   `just gaps` marks a year out of date, switch a company that also files a 20-F to `sec`, or
