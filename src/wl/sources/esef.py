@@ -2,6 +2,9 @@
 
 Each filing has an xBRL-JSON rendering produced by Arelle. We keep numeric facts with no
 dimensions beyond concept/entity/period/unit, i.e. the consolidated face-statement values.
+Some companies also file interim reports there; only reports whose period ends in the
+company's fiscal-year-end month are read, so an interim report's comparatives never stand
+in for the annual report's figures.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from wl.http import get_bytes
 from wl.models import Fact
-from wl.sources.base import MissingIdentifierError
+from wl.sources.base import MissingIdentifierError, ProviderError
 
 if TYPE_CHECKING:
     import httpx
@@ -38,17 +41,34 @@ class EsefProvider:
         if company.lei is None:
             msg = "no lei in watchlist.yaml (run `wl resolve-ids`)"
             raise MissingIdentifierError(msg)
+        annual = _annual_reports(list_filings(self._client, company.lei), company)
         facts: list[Fact] = []
-        for filing in list_filings(self._client, company.lei)[: self._max_filings]:
+        for filing in annual[: self._max_filings]:
             raw = get_bytes(self._client, filing.report_url)
             facts.extend(parse_oim(company, raw, filing))
         return facts
 
 
+def _annual_reports(filings: list[Filing], company: Company) -> list[Filing]:
+    """Keep the reports that end in the company's fiscal-year-end month.
+
+    Fails when there are filings but none ends there: writing no facts would replace the ones
+    stored before.
+    """
+    annual = [f for f in filings if f.period_end.month == company.fiscal_year_end_month]
+    if filings and not annual:
+        msg = (
+            f"none of the {len(filings)} ESEF filings ends in fiscal_year_end_month "
+            f"{company.fiscal_year_end_month}"
+        )
+        raise ProviderError(msg)
+    return annual
+
+
 # ---------------------------------------------------------------- filing index (JSON:API)
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Filing:
-    """One annual report that has an xBRL-JSON rendering we can read."""
+    """One report (annual or interim) that has an xBRL-JSON rendering we can read."""
 
     fxo_id: str
     period_end: date
@@ -80,7 +100,7 @@ class _FilingsPage(BaseModel):
     data: list[_FilingResource]
 
 
-def list_filings(client: httpx.Client, lei: str, limit: int = 10) -> list[Filing]:
+def list_filings(client: httpx.Client, lei: str, limit: int = 50) -> list[Filing]:
     """Most recent filing per period end, newest first. Filter syntax: verify on first live run."""
     params = {
         "filter[entity.identifier]": lei,

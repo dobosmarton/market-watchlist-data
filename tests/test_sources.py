@@ -122,6 +122,35 @@ def test_esef_fetch(client: httpx.Client, watchlist: Watchlist) -> None:
     assert by_tag["Revenue"].filed == date(2025, 4, 1)
 
 
+@respx.mock
+def test_esef_reads_only_the_annual_reports(client: httpx.Client, watchlist: Watchlist) -> None:
+    # the newest filing is a half-year report; with a budget of one filing, the annual report
+    # is still the one read
+    respx.get(f"{esef.BASE}/api/filings").mock(
+        return_value=httpx.Response(200, content=fixture_bytes("xbrl_filings_with_interim.json"))
+    )
+    interim = respx.get(url__regex=r".*/2025-06-30/ESEF/NL/0/report\.json")
+    annual = respx.get(url__regex=r".*/2024-12-31/ESEF/NL/1/report\.json").mock(
+        return_value=httpx.Response(200, content=fixture_bytes("oim_report.json"))
+    )
+    facts = esef.EsefProvider(client, max_filings=1).fetch(watchlist.get("euro-co"))
+    assert (annual.called, interim.called, {f.period_end for f in facts}) == (
+        True, False, {date(2024, 12, 31)},
+    )  # fmt: skip
+
+
+@respx.mock
+def test_esef_without_an_annual_report_in_the_year_end_month_fails(
+    client: httpx.Client, watchlist: Watchlist
+) -> None:
+    respx.get(f"{esef.BASE}/api/filings").mock(
+        return_value=httpx.Response(200, content=fixture_bytes("xbrl_filings.json"))
+    )
+    june_year = watchlist.get("euro-co").model_copy(update={"fiscal_year_end_month": 6})
+    with pytest.raises(ProviderError, match="fiscal_year_end_month 6"):
+        esef.EsefProvider(client).fetch(june_year)
+
+
 def test_esef_without_lei_is_a_missing_identifier(client: httpx.Client) -> None:
     with pytest.raises(MissingIdentifierError, match="lei"):
         esef.EsefProvider(client).fetch(make_company(financials="esef"))
