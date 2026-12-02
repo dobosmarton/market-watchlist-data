@@ -136,8 +136,9 @@ TABLES = {
     "excess over peers and index",
     "track_record": "per horizon, verdict and benchmark (peers or index): observations, "
     "months, average and median excess return, hit_pct, meaningful (12+ months)",
-    "part_record": "per source (logged, or backtest of the own-history part), horizon, part "
-    "and benchmark: mean_ic (rank correlation of the part's score with the excess return), "
+    "part_record": "per source (logged, or backtest of the own-history part), horizon, part, "
+    "scale_version (points on different scales are measured apart) and benchmark: mean_ic "
+    "(rank correlation of the part's score with the excess return), "
     "average excess where the part said +1 or more, between, -1 or less; meaningful",
     "history_backtest": "the own-history part tried on the past: per company and month-end, "
     "the percentile against earlier months only, the part score it gives, what followed",
@@ -414,7 +415,7 @@ def track_record_of(store: Store) -> Row:
     parts = store.query(
         """
         SELECT * EXCLUDE (source) FROM part_record
-        WHERE source = 'logged' ORDER BY horizon, part, benchmark
+        WHERE source = 'logged' ORDER BY horizon, part, scale_version, benchmark
         """
     )
     backtest = store.query(

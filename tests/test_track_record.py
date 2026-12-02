@@ -305,6 +305,22 @@ def test_a_part_that_ranks_the_returns_gets_a_positive_correlation(loaded: Store
     )  # fmt: skip
 
 
+def test_parts_logged_on_different_scales_are_measured_apart(loaded: Store) -> None:
+    with_index(loaded, 100.0, 100.0, 100.0, 100.0)
+    for slug, part, end in (("a", 2.0, 130.0), ("b", 0.0, 110.0), ("c", -2.0, 90.0)):
+        with_logged(loaded, slug, date(2025, 1, 20), 50.0, "hold", history=part)
+        with_closes(loaded, slug, 100.0, 100.0, 100.0, end)
+    loaded.query("UPDATE score_part_log SET scale_version = 2 WHERE slug = 'c'")
+
+    rows = loaded.query(
+        "SELECT scale_version, high_n + mid_n + low_n AS observations FROM part_record "
+        "WHERE source = 'logged' AND horizon = 3 AND part = 'history' AND benchmark = 'index' "
+        "ORDER BY scale_version"
+    )
+
+    assert [(r["scale_version"], r["observations"]) for r in rows] == [(1, 2), (2, 1)]
+
+
 # ---------------------------------------------------------------- the own-history backtest
 def with_rising_history(store: Store) -> None:
     """Four fiscal years and 40 month-ends from April 2022, each dearer than all before."""

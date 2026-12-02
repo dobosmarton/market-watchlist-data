@@ -212,7 +212,9 @@ dividends reinvested.
   and, in EUR, against the index (`marts.score_outcomes`).
 - `marts.track_record` sums the verdicts up: average excess return and how often a buy beat
   the benchmark or a sell lagged it. `marts.part_record` shows for each part whether a higher
-  part score went with a better return (the rank correlation within each month, averaged).
+  part score went with a better return (the rank correlation within each month, averaged),
+  apart for each `scale_version`, so points logged before a part's scale changed are never
+  mixed with points after.
   Logged part scores let the past be re-scored with other weights.
 - `marts.history_backtest` tries the own-history part on the past ten years, each month
   against only the months before it. It is an early read with a bias: these are companies
