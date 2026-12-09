@@ -294,6 +294,9 @@ SHORT_TERM_INVESTMENTS = {
     "one line with cash, less the cash": (
         US, {"CashCashEquivalentsAndShortTermInvestments": 9e8}, 4e8),
     "IFRS current investments": (IFRS, {"CurrentInvestments": 1e8}, 1e8),
+    "IFRS securities at fair value, current investments tagged 0": (
+        IFRS, {"CurrentInvestments": 0.0,
+               "CurrentFinancialAssetsAtFairValueThroughProfitOrLoss": 7e8}, 7e8),
 }  # fmt: skip
 
 

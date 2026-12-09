@@ -201,7 +201,10 @@ TAGS: dict[Concept, list[tuple[str, str]]] = {
     ],
     # Deposits and securities held as cash outside cash and equivalents, current only; never
     # equity stakes, long-term investments or catch-all financial-asset lines. Net debt takes
-    # them off as it does cash.
+    # them off as it does cash. An IFRS filer may hold its securities only in the current
+    # financial assets at fair value through profit or loss (tagging current investments 0);
+    # derivative assets have their own line, so that line is its securities. Banks hold
+    # trading assets there, but they are valued on P/E, which takes no cash off.
     Concept.SHORT_TERM_INVESTMENTS: [
         ("us-gaap", "ShortTermInvestments"),
         ("us-gaap", "MarketableSecuritiesCurrent"),
@@ -209,6 +212,7 @@ TAGS: dict[Concept, list[tuple[str, str]]] = {
         ("us-gaap", "DebtSecuritiesAvailableForSaleExcludingAccruedInterestCurrent"),
         ("ifrs-full", "CurrentInvestments"),
         ("ifrs-full", "ShorttermDepositsNotClassifiedAsCashEquivalents"),
+        ("ifrs-full", "CurrentFinancialAssetsAtFairValueThroughProfitOrLoss"),
     ],
     # cash and short-term investments in one line: less cash, they are the short-term
     # investments of a filer that tags no line of its own for them
