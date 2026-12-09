@@ -149,21 +149,42 @@ Each company gets a score from 0 to 100 (50 is neutral) that says whether to con
 holding or selling it. It is built only from comparisons that mean something for that
 company, never from the watchlist's own average:
 
-| Part | Weight | Compares |
-|---|---|---|
-| Thesis | 30% | your view in the research notes, and the checks passed and failed |
-| Own history | 25% | today's multiple against the company's own month-ends over up to ten years |
-| Peers | 20% | the same multiple against the median of its narrow industry's peers |
-| Long-term trend | 15% | the industry's structural outlook over five to ten years |
-| Hype cycle | 10% | the market's mood around the industry; peak hype counts against |
+| Part | Compares |
+|---|---|
+| Thesis | your view in the research notes, and the checks passed and failed |
+| Own history | today's multiple against the company's own month-ends over up to ten years |
+| Peers | the same multiple against the median of its narrow industry's peers |
+| Funding | how many years its cash lasts at its own burn |
+| Long-term trend | the industry's structural outlook over five to ten years |
+| Hype cycle | the market's mood around the industry; peak hype counts against |
+
+Which parts count, and how much, depends on the company's ruleset:
+
+| Part | Established | Cash-burning | Early-stage |
+|---|---|---|---|
+| Thesis | 30% | 30% | 35% |
+| Own history | 25% | 20% | |
+| Peers | 20% | 15% | 15% |
+| Funding | | 15% | 20% |
+| Long-term trend | 15% | 10% | 15% |
+| Hype cycle | 10% | 10% | 15% |
+
+- **Early-stage**: its industry is valued on price to net cash, for companies that live on
+  the cash they raised. They issue shares during the year, so month-ends priced on the last
+  annual report would mislead: there is no own-history part.
+- **Cash-burning**: any other company with an operating loss and cash going out of its
+  operations, unless its industry is valued on P/E (a bank's operating cash flow says
+  nothing of how it is funded).
+- **Established**: every other company.
 
 Each part scores from -2 to +2 with its reason in words; the score is 50 + 25 times their
 weighted average. A part without data is left out and its weight shared by the rest
 (`coverage_pct` says how much was present). From 65 the verdict is buy, up to 35 sell, hold
 between. Buy needs a view your research has formed: an open or a weakened thesis never scores
 it, and an open one whose score reaches buy says "research first" instead (also a `research`
-row in the signals). Without the thesis and one valuation part there is no verdict. The
-weights and thresholds sit at the top of `transform/models/score_parts.sql` and `scores.sql`.
+row in the signals). Without the thesis and one valuation part (own history or peers) there
+is no verdict, in every ruleset. The weights sit in `transform/models/score_weights.sql`,
+the thresholds at the top of `score_parts.sql` and `scores.sql`.
 
 What feeds it:
 
@@ -183,6 +204,13 @@ What feeds it:
   below 1 a share trades below the cash its company holds. The company's own comes from its
   latest filed balance sheet, its peers' from Yahoo or their typed reports. It has no
   aggregated industry average and, for now, no own-history comparison.
+- **Funding** (the `funding` table): a company burns cash when it makes an operating loss
+  and cash goes out of its operations over the same period. The burn is capex less
+  operating cash flow, over the trailing twelve months where filed interim reports give
+  all three figures, else the latest fiscal year; the runway is the cash and short-term
+  investments of the newest filed balance sheet over a year's burn. Two years scores 0,
+  each year less counts a point against (down to -2), each year more a point for, up to
+  +1: a long runway is no reason to buy.
 - **Peers**: `wl refresh peers` fetches Yahoo's raw amounts (market cap, EBITDA, debt,
   cash, profit, revenue) for every peer and watchlist company into `raw_listing_figures`
   (with a `source` column, so another provider can fill it too). Every multiple is worked
@@ -586,9 +614,10 @@ and the price providers. What remains worth knowing:
   never summed. Yahoo's quarters never reach the decision score: the multiples' history and
   the peer comparison use the reported figures.
 - **Companies without revenue** (a clinical-stage biotech, an early-stage developer) have
-  their fiscal years and trailing net income, but no multiple: P/E and EV/EBITDA need a
-  profit, EV/Sales needs sales. Their decision score therefore gives no verdict until they
-  have sales; the thesis and the industry readings still count.
+  no P/E, EV/EBITDA or EV/Sales. An industry file can value them on price to net cash
+  instead (the early-stage ruleset); once three peers hold net cash, that gives the
+  valuation part a verdict needs. Until then their score gives no verdict; the thesis, the
+  funding part and the industry readings still count.
 - **Insider trades**: the first `refresh insiders` fetches a year of Form 4s, one request
   each at most ten a second (about two minutes for 300); later runs fetch only new ones. An
   amended Form 4 (4/A) replaces the original's lines for the same person and day. Most US

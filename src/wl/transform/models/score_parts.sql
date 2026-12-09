@@ -5,29 +5,32 @@ MODEL (
 
 -- The decision score's parts, one row per company and part, each scored from -2 (against
 -- buying) to +2 (for buying) with the reason in words. Every comparison is with something
--- that belongs to the company: our own research, its own past, its own industry.
+-- that belongs to the company: our own research, its own past and figures, its own industry.
 --   thesis      our view (research notes) and the record of its checks
 --   history     today's multiple against the company's own monthly history (at least
 --               min_history_months); a cyclical industry uses the cycle-adjusted multiple
 --   peers       the same multiple against its industry's peer median, or the aggregated
 --               industry average at half strength when too few peers have figures
+--   funding     how many years its cash lasts at its own burn (marts.funding), for a
+--               company that burns cash: under two years counts against, more counts for,
+--               up to funding_cap (a long runway is no reason to buy)
 --   long_term   the industry's structural trend over five to ten years
 --   hype        the market's mood around the industry: peak hype counts against
--- A part without its data has no row; marts.scores re-weights the rest. metric names the
--- multiple behind the history and peers parts; scale_version is logged with each part.
+-- Each company is scored on one ruleset (see ruleset_of), whose weights are in
+-- marts.score_weights; a part its ruleset does not list has no row. A part without its data
+-- has no row either; marts.scores re-weights the rest. metric names the multiple behind the
+-- history and peers parts; scale_version and ruleset are logged with each part.
 WITH limits AS (
     SELECT
-        0.30 AS thesis_weight,
-        0.25 AS history_weight,
-        0.20 AS peers_weight,
-        0.15 AS long_term_weight,
-        0.10 AS hype_weight,
         2.0 AS score_cap,           -- a part scores from -score_cap to +score_cap
         36 AS min_history_months,   -- three years of month-ends
         25.0 AS history_step,       -- percentile points per score point (50th = 0)
         25.0 AS peers_step,         -- % from the peer median per score point
         0.5 AS broad_strength,      -- the aggregated average counts this much of the peers'
         0.5 AS checks_strength,     -- at most this much of a score point from the checks
+        2.0 AS runway_neutral_years, -- years of cash that score 0
+        1.0 AS runway_step_years,   -- years of cash per score point
+        1.0 AS funding_cap,         -- the most a long runway counts for
         -- raise it when what a part's points mean changes (a step, a cap, a mapping), so the
         -- track record can tell logged scores on different scales apart
         1 AS scale_version
@@ -82,7 +85,7 @@ checked AS (
 
 thesis AS (
     SELECT
-        r.slug, 'thesis' AS part, NULL AS metric, l.thesis_weight AS weight,
+        r.slug, 'thesis' AS part, NULL AS metric,
         greatest(-l.score_cap, least(l.score_cap,
             coalesce(v.points, 0.0)
             + CASE WHEN k.judged > 0
@@ -97,8 +100,7 @@ thesis AS (
             THEN printf('; of the checks judged, %d passed, %d partly and %d failed',
                 k.passed, k.partly, k.failed)
             ELSE '; no check has been judged yet' END
-        || '.' AS reason,
-        l.scale_version
+        || '.' AS reason
     FROM marts.research AS r
     CROSS JOIN limits AS l
     LEFT JOIN view_points AS v USING (view)
@@ -124,13 +126,12 @@ history_metric AS (
 
 history AS (
     SELECT
-        h.slug, 'history' AS part, h.metric, l.history_weight AS weight,
+        h.slug, 'history' AS part, h.metric,
         greatest(-l.score_cap, least(l.score_cap, (50 - h.percentile) / l.history_step))
             AS score,
         printf('%s of %.1f is higher than in %.0f%% of the months since %s',
             n.label, h.current, h.percentile, strftime(h.since, '%b %Y'))
-        || printf(' (its usual range %.1f to %.1f).', h.low, h.high) AS reason,
-        l.scale_version
+        || printf(' (its usual range %.1f to %.1f).', h.low, h.high) AS reason
     FROM history_metric AS m
     JOIN marts.own_valuation AS h USING (slug, metric)
     JOIN labels AS n USING (metric)
@@ -141,7 +142,7 @@ history AS (
 -- ---------------------------------------------------------------- peers
 peers AS (
     SELECT
-        v.slug, 'peers' AS part, v.metric, l.peers_weight AS weight,
+        v.slug, 'peers' AS part, v.metric,
         greatest(-l.score_cap, least(l.score_cap,
             -v.relative_pct / l.peers_step
             * CASE v.basis WHEN 'broad' THEN l.broad_strength ELSE 1.0 END
@@ -170,8 +171,7 @@ peers AS (
                     ELSE '; too few peers with figures'
                 END
         END
-        || '.' AS reason,
-        l.scale_version
+        || '.' AS reason
     FROM marts.peer_valuation AS v
     JOIN labels AS n USING (metric)
     CROSS JOIN limits AS l
@@ -181,32 +181,74 @@ peers AS (
 -- ---------------------------------------------------------------- the industry readings
 long_term AS (
     SELECT
-        i.slug, 'long_term' AS part, NULL AS metric, l.long_term_weight AS weight,
+        i.slug, 'long_term' AS part, NULL AS metric,
         p.points AS score,
         printf('%s: %s (reviewed %s). ', i.name, replace(i.long_term_level, '_', ' '),
             strftime(i.long_term_reviewed, '%-d %b %Y'))
-        || i.long_term_summary AS reason,
-        l.scale_version
+        || i.long_term_summary AS reason
     FROM industry AS i
     JOIN trend_points AS p ON p.level = i.long_term_level
-    CROSS JOIN limits AS l
 ),
 
 hype AS (
     SELECT
-        i.slug, 'hype' AS part, NULL AS metric, l.hype_weight AS weight,
+        i.slug, 'hype' AS part, NULL AS metric,
         p.points AS score,
         printf('%s: %s (reviewed %s). ', i.name, replace(i.hype_level, '_', ' '),
             strftime(i.hype_reviewed, '%-d %b %Y'))
-        || i.hype_summary AS reason,
-        l.scale_version
+        || i.hype_summary AS reason
     FROM industry AS i
     JOIN hype_points AS p ON p.level = i.hype_level
+),
+
+-- ---------------------------------------------------------------- funding
+funding AS (
+    SELECT
+        f.slug, 'funding' AS part, NULL AS metric,
+        greatest(-l.score_cap, least(l.funding_cap,
+            (f.runway_years - l.runway_neutral_years) / l.runway_step_years
+        )) AS score,
+        printf('Cash and short-term investments of %.0fm %s (%s) last %.1f years at a burn of '
+            || '%.0fm a year (%s to %s).',
+            (f.cash + coalesce(f.short_term_investments, 0)) / 1e6, f.ccy,
+            strftime(f.balance_sheet_end, '%-d %b %Y'), f.runway_years, f.cash_burn / 1e6,
+            CASE f.basis WHEN 'ttm' THEN 'twelve months' ELSE 'fiscal year' END,
+            strftime(f.period_end, '%-d %b %Y')) AS reason
+    FROM marts.funding AS f
     CROSS JOIN limits AS l
+    WHERE f.burns_cash AND f.runway_years IS NOT NULL
+),
+
+-- ---------------------------------------------------------------- the ruleset
+-- which ruleset scores a company (weights in marts.score_weights): early_stage when its
+-- industry is valued on price to net cash; cash_burning when it burns cash and its industry
+-- is not valued on P/E (a bank's operating cash flow says nothing of its funding); else
+-- established
+ruleset_of AS (
+    SELECT
+        c.slug,
+        CASE
+            WHEN i.metric = 'price_cash' THEN 'early_stage'
+            WHEN f.burns_cash AND coalesce(i.metric, '') <> 'pe' THEN 'cash_burning'
+            ELSE 'established'
+        END AS ruleset
+    FROM main.companies AS c
+    LEFT JOIN industry AS i USING (slug)
+    LEFT JOIN marts.funding AS f USING (slug)
+),
+
+parts AS (
+    SELECT * FROM thesis
+    UNION ALL SELECT * FROM history
+    UNION ALL SELECT * FROM peers
+    UNION ALL SELECT * FROM funding
+    UNION ALL SELECT * FROM long_term
+    UNION ALL SELECT * FROM hype
 )
 
-SELECT * FROM thesis
-UNION ALL SELECT * FROM history
-UNION ALL SELECT * FROM peers
-UNION ALL SELECT * FROM long_term
-UNION ALL SELECT * FROM hype
+-- a part the company's ruleset does not list drops out here
+SELECT p.slug, p.part, p.metric, w.weight, p.score, p.reason, l.scale_version, r.ruleset
+FROM parts AS p
+JOIN ruleset_of AS r USING (slug)
+JOIN marts.score_weights AS w ON w.ruleset = r.ruleset AND w.part = p.part
+CROSS JOIN limits AS l

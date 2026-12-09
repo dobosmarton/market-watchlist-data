@@ -162,8 +162,11 @@ CREATE TABLE IF NOT EXISTS score_log (
     as_of DATE NOT NULL, slug VARCHAR NOT NULL, score DOUBLE NOT NULL, verdict VARCHAR,
     gate VARCHAR, coverage_pct DOUBLE NOT NULL, held BOOLEAN NOT NULL,
     buy_from DOUBLE NOT NULL, sell_to DOUBLE NOT NULL, logged_at TIMESTAMP NOT NULL,
+    ruleset VARCHAR,
     PRIMARY KEY (as_of, slug)
 );
+-- logged since rulesets came in; scores logged before have none and were all established
+ALTER TABLE score_log ADD COLUMN IF NOT EXISTS ruleset VARCHAR;
 CREATE TABLE IF NOT EXISTS score_part_log (
     as_of DATE NOT NULL, slug VARCHAR NOT NULL, part VARCHAR NOT NULL, score DOUBLE NOT NULL,
     weight DOUBLE NOT NULL, metric VARCHAR, scale_version INTEGER NOT NULL,
@@ -346,8 +349,9 @@ class Store:
             self._con.execute(
                 """
                 INSERT INTO score_log (as_of, slug, score, verdict, gate, coverage_pct, held,
-                    buy_from, sell_to, logged_at)
-                SELECT ?, slug, score, verdict, gate, coverage_pct, held, buy_from, sell_to, ?
+                    buy_from, sell_to, logged_at, ruleset)
+                SELECT ?, slug, score, verdict, gate, coverage_pct, held, buy_from, sell_to, ?,
+                    ruleset
                 FROM marts.scores
                 """,
                 [as_of, logged_at],

@@ -128,20 +128,24 @@ TABLES = {
     "price_cash the company is valued on its own filed balance sheet, with no broad average",
     "raw_industry_benchmarks": "aggregated industry averages by region (Damodaran, NYU Stern, "
     "yearly): ev_ebitda, pe, ev_sales, firms",
+    "score_weights": "the decision score's rulesets (established, cash_burning, early_stage): "
+    "one row per ruleset and part with its weight; each ruleset's weights add up to 1",
     "score_parts": "one row per company and part of the decision score (thesis, history, "
-    "peers, long_term, hype): score from -2 to +2, weight, reason",
+    "peers, funding, long_term, hype; only the parts of the company's ruleset): score from -2 "
+    "to +2, weight, reason, ruleset",
     "scores": "one row per company: the decision score (0-100), verdict (buy, hold, sell or "
-    "null), gate, coverage_pct, action in words, the main reasons, the buy_from and sell_to "
-    "thresholds",
+    "null), gate, coverage_pct, parts, ruleset, action in words, the main reasons, the "
+    "buy_from and sell_to thresholds",
     "score_log": "the scores' history: one row per day a refresh logged them and company "
-    "(score, verdict, gate, held, thresholds); never rewritten, kept when a company leaves; "
-    "score_part_log has each part's score, weight and metric",
+    "(score, verdict, gate, held, thresholds, ruleset: null before rulesets, when every "
+    "company was established); never rewritten, kept when a company leaves; score_part_log "
+    "has each part's score, weight and metric",
     "forward_returns": "one row per company, month-end and horizon (3, 6, 12 months): what "
     "followed, dividends included: return_pct (own currency), return_eur_pct, the peers' "
     "median return, the benchmark index (EUR) and the excess over each (percentage points)",
-    "score_outcomes": "one row per logged company-month and horizon: the score, verdict and "
-    "part scores then, due (when the outcome is known) and, once known, the returns and "
-    "excess over peers and index",
+    "score_outcomes": "one row per logged company-month and horizon: the score, verdict, "
+    "ruleset and part scores then, due (when the outcome is known) and, once known, the "
+    "returns and excess over peers and index",
     "track_record": "per horizon, verdict and benchmark (peers or index): observations, "
     "months, average and median excess return, hit_pct, meaningful (12+ months)",
     "part_record": "per source (logged, or backtest of the own-history part), horizon, part, "
@@ -352,7 +356,8 @@ def scores_of(store: Store) -> list[Row]:
     """Rank every company by its decision score, with its verdict and main reasons."""
     rows = store.query(
         "SELECT slug, name, round(score, 1) AS score, verdict, action, gate, coverage_pct, "
-        "parts, held, view, reasons, as_of FROM scores ORDER BY score DESC NULLS LAST, slug"
+        "parts, ruleset, held, view, reasons, as_of FROM scores "
+        "ORDER BY score DESC NULLS LAST, slug"
     )
     return [_cleaned(row) for row in rows]
 
@@ -367,9 +372,10 @@ def score_of(store: Store, slug: str) -> Row:
 
     parts = store.query(
         "SELECT part, round(score, 2) AS score, weight, reason FROM score_parts WHERE slug = ? "
-        "ORDER BY weight DESC",
+        "ORDER BY weight DESC, part",
         [slug],
     )
+    funding = store.query("SELECT * FROM funding WHERE slug = ?", [slug])
     history = store.query("SELECT * FROM own_valuation WHERE slug = ? ORDER BY metric", [slug])
     industry = store.query("SELECT * FROM peer_valuation WHERE slug = ?", [slug])
 
@@ -379,6 +385,7 @@ def score_of(store: Store, slug: str) -> Row:
         "own_history": [_cleaned(row) for row in history],
         "industry": _cleaned(industry[0]) if industry else None,
         "peers": _peers_of(store, slug),
+        "funding": _cleaned(funding[0]) if funding else None,
     }
 
 
@@ -838,15 +845,20 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
 
         Start here for "what should I buy or sell?". score runs from 0 to 100 with 50
         neutral; verdict is buy from 65, sell up to 35, hold between. action says it in words,
-        for a company the owner holds and for one they do not. It weighs five parts, each a
-        fair comparison: our thesis (30%), today's multiple against the company's own history
-        (25%), against its industry's peers (20%), the industry's long-term trend (15%) and
-        its hype cycle (10%, peak hype counts against). Buy needs a view our research has
-        formed: an open or weakened thesis never scores it, and an open one that would says
-        "research first" in action. coverage_pct says how much of the weight had data; a
-        verdict needs the thesis and one valuation part. reasons are the two parts that move
-        the score most. It is a screen on our research and filed figures, not a finished
-        valuation; for the full picture of one company: `score`.
+        for a company the owner holds and for one they do not. It weighs graded parts, each a
+        fair comparison: our thesis, today's multiple against the company's own history and
+        against its industry's peers, how long its cash lasts (funding), the industry's
+        long-term trend and its hype cycle (peak hype counts against). ruleset says which
+        parts and weights apply: established (thesis 30%, history 25%, peers 20%, long-term
+        15%, hype 10%), cash_burning (an operating loss with cash going out: funding added)
+        or early_stage (an industry valued on price to net cash: no history part, funding
+        weighs most after the thesis); the weights are in the score_weights table. Buy needs
+        a view our research has formed: an open or weakened thesis never scores it, and an
+        open one that would says "research first" in action. coverage_pct says how much of
+        the weight had data; a verdict needs the thesis and one valuation part (history or
+        peers). reasons are the two parts that move the score most. It is a screen on our
+        research and filed figures, not a finished valuation; for the full picture of one
+        company: `score`.
         """
         return read(scores_of)
 
@@ -854,12 +866,13 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
     def score(slug: str) -> dict[str, object]:
         """One company's decision score in full: each part with its reason and the data.
 
-        parts: thesis, history, peers, long_term and hype, each from -2 (against buying) to
-        +2 (for) with its weight and reason. own_history: today's multiples against the
-        company's monthly history (percentile 10 = cheaper than in nine months of ten).
-        industry: its multiple against the peer median or the aggregated industry average.
-        peers: each peer's multiple from its report and on trailing figures (excluded ones
-        say why).
+        parts: those of its ruleset among thesis, history, peers, funding, long_term and
+        hype, each from -2 (against buying) to +2 (for) with its weight and reason.
+        own_history: today's multiples against the company's monthly history (percentile 10 =
+        cheaper than in nine months of ten). industry: its multiple against the peer median
+        or the aggregated industry average. peers: each peer's multiple from its report and on
+        trailing figures (excluded ones say why). funding: its cash burn and how many years
+        its cash and short-term investments last (runway_years), as of balance_sheet_end.
         """
         return read(lambda store: score_of(store, slug))
 

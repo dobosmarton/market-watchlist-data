@@ -5,6 +5,7 @@ from datetime import date
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+import duckdb
 import pytest
 
 from wl.mcp_server import track_record_of
@@ -21,15 +22,17 @@ from wl.pipeline import Job, MarketClosesJob
 from wl.sources.base import ProviderError
 from wl.sources.price_history import TradingDay, parse_market_closes
 from wl.sources.yahoo_figures import currency
+from wl.store import Store
 
-from .conftest import fiscal_year, with_industry, with_notes
+from .conftest import burning_year, fiscal_year, with_industry, with_notes
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
     from wl.config import Watchlist
-    from wl.store import Row, Store
+    from wl.settings import Settings
+    from wl.store import Row
 
 JAN_2025 = date(2025, 1, 31)
 
@@ -71,13 +74,21 @@ def with_index(store: Store, *closes: float) -> None:
     store.replace_index_closes(market("IWDA.AS", "index", *closes))
 
 
-def with_logged(
-    store: Store, slug: str, as_of: date, score: float, verdict: str, **parts: float
+def with_logged(  # noqa: PLR0913
+    store: Store,
+    slug: str,
+    as_of: date,
+    score: float,
+    verdict: str,
+    *,
+    ruleset: str | None = None,
+    **parts: float,
 ) -> None:
-    """Log a score as a refresh would, with the part scores given."""
+    """Log a score as a refresh would, with the part scores given (no ruleset: logged before)."""
     store.query(
-        "INSERT INTO score_log VALUES (?, ?, ?, ?, NULL, 100, FALSE, 65, 35, now())",
-        [as_of, slug, score, verdict],
+        "INSERT INTO score_log (as_of, slug, score, verdict, gate, coverage_pct, held, buy_from, "
+        "sell_to, logged_at, ruleset) VALUES (?, ?, ?, ?, NULL, 100, FALSE, 65, 35, now(), ?)",
+        [as_of, slug, score, verdict, ruleset],
     )
 
     for part, value in parts.items():
@@ -109,6 +120,31 @@ def test_logging_records_every_score_and_its_parts(loaded: Store) -> None:
     assert written == 1  # ACME; euro-co has no research notes, so no score
     assert logged(loaded)[0]["as_of"] == date(2026, 10, 27)  # the scores' price date
     assert (part["part"], float(str(part["weight"])), part["scale_version"]) == ("thesis", 0.3, 1)
+
+
+def test_logging_records_the_ruleset_of_each_score(loaded: Store) -> None:
+    with_notes(loaded)
+    loaded.replace_facts("acme", burning_year())
+
+    loaded.log_scores()
+
+    (row,) = loaded.query("SELECT ruleset FROM score_log")
+    assert row["ruleset"] == "cash_burning"
+
+
+def test_an_older_store_gets_the_ruleset_column(settings: Settings) -> None:
+    settings.data_dir.mkdir(parents=True)
+    with duckdb.connect(str(settings.db_path)) as con:  # score_log before rulesets
+        con.execute(
+            "CREATE TABLE score_log (as_of DATE, slug VARCHAR, score DOUBLE, "
+            "PRIMARY KEY (as_of, slug))"
+        )
+        con.execute("INSERT INTO score_log VALUES ('2026-11-30', 'acme', 70.0)")
+
+    with Store.open(settings) as store:
+        rows = store.query("SELECT ruleset FROM score_log")
+
+    assert rows == [{"ruleset": None}]  # logged before rulesets: kept as it was
 
 
 def test_logging_again_the_same_day_replaces_that_day(loaded: Store) -> None:
@@ -258,6 +294,23 @@ def test_a_month_counts_once_with_its_last_score(loaded: Store) -> None:
     rows = loaded.query("SELECT DISTINCT month, score FROM score_outcomes WHERE slug = 'acme'")
 
     assert rows == [{"month": JAN_2025, "score": 70.0}]
+
+
+def test_the_ruleset_and_the_funding_part_are_carried_into_the_outcomes(loaded: Store) -> None:
+    with_logged(loaded, "acme", date(2024, 12, 20), 60.0, "hold", thesis=1.0)  # before rulesets
+    with_logged(
+        loaded, "acme", date(2025, 1, 20), 70.0, "buy", ruleset="cash_burning", funding=-1.5
+    )
+
+    rows = loaded.query(
+        "SELECT DISTINCT month, ruleset, funding FROM score_outcomes WHERE slug = 'acme' "
+        "ORDER BY month"
+    )
+
+    assert rows == [
+        {"month": date(2024, 12, 31), "ruleset": "established", "funding": None},
+        {"month": JAN_2025, "ruleset": "cash_burning", "funding": -1.5},
+    ]
 
 
 def test_an_outcome_waits_for_its_horizon(loaded: Store) -> None:

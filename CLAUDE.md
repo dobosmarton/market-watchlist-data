@@ -48,8 +48,11 @@
   always win and the two never mix for one company. Yahoo's figures never reach the decision
   score: `peer_valuation`'s fallback takes such a company's fiscal year.
 - The decision score (`marts.score_parts`, `marts.scores`) only compares a company with its
-  own history, its own industry's peers or our readings of that industry; never add a part
-  that compares it with the watchlist's other companies. Industry files
+  own history, its own figures (cash against its burn, `marts.funding`), its own industry's
+  peers or our readings of that industry; never add a part that compares it with the
+  watchlist's other companies. Each company is scored on one ruleset (established,
+  cash_burning, early_stage), picked in `score_parts.sql` from its industry's metric and its
+  funding, never by slug; the weights of each live only in `marts.score_weights`. Industry files
   (`industries/<key>.yaml`, gitignored; `industries.example/` is loaded by a test) keep the
   long-term trend and the hype reading apart. Every multiple of a listed share is worked out
   in `marts.listing_multiples` and nowhere else: over a source's raw trailing amounts
@@ -58,7 +61,8 @@
 - The score log (`score_log`, `score_part_log`, written by `run_refresh` after the marts
   build) is history: never rewrite past days and never delete it with a company. Outcomes,
   the track record and the backtest are derived in the marts. When what a part's points mean
-  changes, raise `scale_version` in `score_parts.sql`.
+  changes, raise `scale_version` in `score_parts.sql`. Each score is logged with its ruleset;
+  rows logged before rulesets have none and count as established.
 - A company's cash, short-term investments and debt are worked out once, in
   `marts.balance_sheet` (annual report dates and interim period ends); `fin_annual` and
   `fin_ttm` read it, never their own formula. Net debt takes off cash and short-term

@@ -12,6 +12,7 @@ from wl.sources.trades import TradeEntry, to_trades
 from .conftest import (
     Fields,
     acme_facts,
+    burning_year,
     half_year,
     manual_fact,
     us_fact,
@@ -116,6 +117,11 @@ def with_scored_company(store: Store, tmp_path: Path) -> None:
 def parts(store: Store) -> dict[str, float]:
     rows = store.query("SELECT part, round(score, 3) AS score FROM score_parts WHERE slug = 'acme'")
     return {str(row["part"]): float(str(row["score"])) for row in rows}
+
+
+def weights(store: Store) -> dict[str, float]:
+    rows = store.query("SELECT part, weight FROM score_parts WHERE slug = 'acme'")
+    return {str(row["part"]): float(str(row["weight"])) for row in rows}
 
 
 def reasons(store: Store) -> dict[str, str]:
@@ -410,6 +416,101 @@ def test_the_industry_readings_are_scored_apart(
     assert reasons(loaded)["long_term"] == (
         f"Widgets: {long_term.replace('_', ' ')} (reviewed 28 Nov 2026). Demand grows."
     )
+
+
+# ---------------------------------------------------------------- rulesets and funding
+NEUTRAL = {"level": "neutral", "summary": "s", "reviewed": "2026-11-28"}
+NO_HYPE = {"level": "none", "summary": "s", "reviewed": "2026-11-28"}
+
+
+def test_every_rulesets_weights_add_up_to_one(store: Store) -> None:
+    rows = store.query("SELECT ruleset, sum(weight) AS total FROM score_weights GROUP BY ruleset")
+
+    assert {str(row["ruleset"]): float(str(row["total"])) for row in rows} == {
+        "established": 1.0, "cash_burning": 1.0, "early_stage": 1.0,
+    }  # fmt: skip
+
+
+def test_a_company_that_burns_cash_gets_the_cash_burning_ruleset(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_notes(loaded)
+    loaded.replace_facts("acme", burning_year(revenue=5e7))
+    with_industry(loaded, tmp_path, metric="ev_sales", long_term=NEUTRAL, hype=NO_HYPE)
+
+    assert verdict(loaded)["ruleset"] == "cash_burning"
+    assert weights(loaded) == {"thesis": 0.3, "funding": 0.15, "long_term": 0.1, "hype": 0.1}
+
+
+def test_a_cash_burner_without_an_industry_is_cash_burning(loaded: Store) -> None:
+    with_notes(loaded)
+    loaded.replace_facts("acme", burning_year())
+
+    assert verdict(loaded)["ruleset"] == "cash_burning"
+
+
+def test_a_cash_burner_valued_on_earnings_stays_established(loaded: Store, tmp_path: Path) -> None:
+    with_notes(loaded)
+    loaded.replace_facts("acme", burning_year())
+    with_industry(loaded, tmp_path, metric="pe")  # a bank's cash flow says nothing of funding
+
+    assert verdict(loaded)["ruleset"] == "established"
+    assert "funding" not in parts(loaded)
+
+
+def test_an_industry_on_price_to_net_cash_makes_its_companies_early_stage(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_notes(loaded)
+    with_net_cash(loaded)  # profitable: no funding part
+    with_industry(loaded, tmp_path, metric="price_cash")
+    with_cash_peers(loaded, 100.0, 150.0, 200.0)
+
+    assert verdict(loaded)["ruleset"] == "early_stage"
+    assert weights(loaded) == {"thesis": 0.35, "peers": 0.15}
+
+
+@pytest.mark.parametrize(
+    ("cash", "score"),
+    [(0.0, -2.0), (1e8, -1.5), (4e8, 0.0), (6e8, 1.0), (2e9, 1.0)],
+)
+def test_two_years_of_cash_is_neutral_and_a_long_runway_scores_one_point_at_most(
+    loaded: Store, cash: float, score: float
+) -> None:
+    loaded.replace_facts("acme", burning_year(cash=cash))  # a burn of 200m a year
+
+    assert parts(loaded)["funding"] == pytest.approx(score)
+
+
+def test_the_funding_part_says_how_long_the_cash_lasts(loaded: Store) -> None:
+    loaded.replace_facts("acme", burning_year(cash=3e8, investments=1e8))
+
+    assert reasons(loaded)["funding"] == (
+        "Cash and short-term investments of 400m USD (31 Dec 2024) last 2.0 years at a burn of "
+        "200m a year (fiscal year to 31 Dec 2024)."
+    )
+
+
+def test_parts_of_equal_weight_keep_a_fixed_order(loaded: Store, tmp_path: Path) -> None:
+    with_notes(loaded)
+    loaded.replace_facts("acme", burning_year())
+    with_industry(loaded, tmp_path, long_term=NEUTRAL, hype=NO_HYPE)  # 10% each
+
+    detail = score_of(loaded, "acme")
+
+    assert verdict(loaded)["parts"] == "thesis, funding, hype, long_term"
+    assert [p["part"] for p in cast("list[Row]", detail["parts"])] == [
+        "thesis", "funding", "hype", "long_term",
+    ]  # fmt: skip
+
+
+def test_the_score_tool_shows_the_funding_behind_its_part(loaded: Store) -> None:
+    with_notes(loaded)
+    loaded.replace_facts("acme", burning_year())
+
+    funding = cast("Row", score_of(loaded, "acme")["funding"])
+
+    assert (funding["burns_cash"], funding["runway_years"]) == (True, pytest.approx(2.0))
 
 
 # ---------------------------------------------------------------- the score

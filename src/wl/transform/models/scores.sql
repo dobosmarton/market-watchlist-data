@@ -4,7 +4,8 @@ MODEL (
 );
 
 -- One decision score per company, 0 to 100 with 50 neutral: 50 + 25 x the weighted average
--- of its parts (marts.score_parts), the weights of missing parts shared among the rest.
+-- of its parts (marts.score_parts), on its ruleset's weights (marts.score_weights), the
+-- weights of missing parts shared among the rest.
 -- verdict: buy from buy_from, sell up to sell_to, hold between. Gates: buy needs a view our
 -- research has formed, so an open or a weakened thesis never gets it (an open one that would
 -- score buy says research first), and without the thesis and at least one valuation part
@@ -26,7 +27,8 @@ summed AS (
         sum(weight) * 100 AS coverage_pct,
         bool_or(part = 'thesis') AS has_thesis,
         bool_or(part IN ('history', 'peers')) AS has_valuation,
-        string_agg(part, ', ' ORDER BY weight DESC) AS parts
+        string_agg(part, ', ' ORDER BY weight DESC, part) AS parts,
+        any_value(ruleset) AS ruleset
     FROM marts.score_parts
     GROUP BY slug
 ),
@@ -75,9 +77,11 @@ judged AS (
 
 -- the two parts that move the score most, in words
 reasons AS (
-    SELECT slug, string_agg(reason, ' ' ORDER BY abs(weight * score) DESC) AS reasons
+    SELECT slug, string_agg(reason, ' ' ORDER BY abs(weight * score) DESC, part) AS reasons
     FROM (
-        SELECT *, row_number() OVER (PARTITION BY slug ORDER BY abs(weight * score) DESC) AS n
+        SELECT
+            *,
+            row_number() OVER (PARTITION BY slug ORDER BY abs(weight * score) DESC, part) AS n
         FROM marts.score_parts
     )
     WHERE n <= 2
@@ -85,7 +89,8 @@ reasons AS (
 )
 
 SELECT
-    j.slug, c.name, j.score, j.verdict, j.gate, j.coverage_pct, j.parts, j.held, j.view,
+    j.slug, c.name, j.score, j.verdict, j.gate, j.coverage_pct, j.parts, j.ruleset, j.held,
+    j.view,
     CASE
         WHEN j.research_first THEN 'research first'
         ELSE CASE j.verdict

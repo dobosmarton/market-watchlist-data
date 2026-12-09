@@ -261,6 +261,7 @@
     buy_from: DOUBLE
     sell_to: DOUBLE
     logged_at: TIMESTAMP
+    ruleset: VARCHAR
 - name: main.score_part_log
   columns:
     as_of: DATE
