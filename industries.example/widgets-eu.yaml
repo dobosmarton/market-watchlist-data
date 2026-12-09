@@ -10,7 +10,9 @@ name: European widget makers
 region: Europe                 # where the companies compete: Global, Europe, North America ...
 cyclical: false                # true: earnings swing with a cycle (shipping, steel), so the
                                # company's own history uses the cycle-adjusted multiple
-metric: ev_ebitda              # ev_ebitda | pe (banks, insurers) | ev_sales (loss-makers)
+metric: ev_ebitda              # ev_ebitda | pe (banks, insurers) | ev_sales (loss-makers) |
+                               # price_cash (early-stage companies living on the cash they
+                               # raised: market cap over cash less debt)
 companies: [euro-co]           # watchlist slugs; a company belongs to one industry at most
 benchmark:                     # the broad industry average shown beside the peers
   industry: Machinery          # a row of Damodaran's industry tables (NYU Stern)

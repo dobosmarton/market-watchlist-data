@@ -186,7 +186,9 @@ class PriceHistory(_Record):
     splits: tuple[Split, ...]
 
 
-type Multiple = Literal["ev_ebitda", "pe", "ev_sales"]
+# price_cash: market cap over net cash (cash and short-term investments less debt), for
+# companies that live on the cash they raised
+type Multiple = Literal["ev_ebitda", "pe", "ev_sales", "price_cash"]
 type TrendLevel = Literal["strong_headwind", "headwind", "neutral", "tailwind", "strong_tailwind"]
 type HypeLevel = Literal["none", "building", "peak", "deflating", "washed_out"]
 type AssessmentKind = Literal["long_term", "hype"]

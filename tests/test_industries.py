@@ -373,6 +373,39 @@ def test_a_loss_has_no_multiple(loaded: Store) -> None:
     assert trailing(loaded)["pe"] is None
 
 
+def test_an_industry_can_be_valued_on_price_to_net_cash(tmp_path: Path) -> None:
+    path = write_industry(tmp_path, "reactors", metric="price_cash")
+
+    assert parse_industry(path).industry.metric == "price_cash"
+
+
+def test_price_to_net_cash_is_the_market_cap_over_cash_less_debt(loaded: Store) -> None:
+    loaded.upsert_listing_figures([figures("CASH.DE", cash=500.0)])  # 1,000 over 500 - 300
+
+    assert trailing(loaded)["price_cash"] == pytest.approx(5.0)
+
+
+def test_a_listing_without_net_cash_has_no_price_to_net_cash(loaded: Store) -> None:
+    loaded.upsert_listing_figures([figures("DEBT.DE")])  # 300 of debt against 100 of cash
+
+    assert trailing(loaded)["price_cash"] is None
+
+
+def test_a_peers_short_term_investments_count_as_its_cash(loaded: Store, tmp_path: Path) -> None:
+    report = {
+        "period_end": "2025-12-31", "ccy": "EUR", "unit": "units", "cash": 100.0, "debt": 300.0,
+        "short_term_investments": 600.0, "source_url": "https://example.com/report",
+    }  # fmt: skip
+    loaded.replace_industries(peers_file(tmp_path, {"name": "A", "yahoo": "A", "reported": report}))
+    loaded.upsert_listing_figures([figures("A")])
+
+    (row,) = loaded.query(
+        "SELECT value FROM listing_multiples WHERE basis = 'reported' AND metric = 'price_cash'"
+    )
+
+    assert row["value"] == pytest.approx(2.5)  # 1,000 over 100 + 600 - 300
+
+
 def test_a_peers_market_cap_is_listed_in_euros(loaded: Store, tmp_path: Path) -> None:
     with_nok_and_usd(loaded)
     loaded.replace_industries(peers_file(tmp_path, {"name": "Car", "yahoo": "CAR.OL"}))

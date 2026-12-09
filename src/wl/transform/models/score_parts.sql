@@ -57,7 +57,7 @@ hype_points AS (
 labels AS (
     SELECT * FROM (VALUES
         ('ev_ebitda', 'EV/EBITDA'), ('ev_ebitda_cycle', 'EV/EBITDA on 5-year average EBITDA'),
-        ('pe', 'P/E'), ('ev_sales', 'EV/Sales')
+        ('pe', 'P/E'), ('ev_sales', 'EV/Sales'), ('price_cash', 'Price to net cash')
     ) AS t(metric, label)
 ),
 
@@ -147,6 +147,10 @@ peers AS (
             * CASE v.basis WHEN 'broad' THEN l.broad_strength ELSE 1.0 END
         )) AS score,
         CASE
+            WHEN v.metric = 'price_cash' AND v.value < 1
+                THEN printf('It trades below its net cash: its price to net cash of %.1f is '
+                    || '%.0f%% %s ', v.value, abs(v.relative_pct),
+                    CASE WHEN v.relative_pct < 0 THEN 'below' ELSE 'above' END)
             WHEN v.value < 0 THEN printf('It trades below its net cash: its enterprise value '
                 || 'is negative, so its %s of %.1f is below ', n.label, v.value)
             ELSE printf('%s of %.1f is %.0f%% %s ', n.label, v.value, abs(v.relative_pct),

@@ -12,6 +12,8 @@ MODEL (
 --   ttm       the company on a data source's raw trailing amounts too, trusted only when
 --             that multiple is within ttm_tolerance of the one from its own reports,
 --             since a source's EBITDA can follow other definitions (Yahoo's does for some)
+-- price_cash (market cap over net cash) takes the company's own filed balance sheet on either
+-- basis, and has no aggregated average to fall back on.
 -- Excluded peers and losses do not count. A negative enterprise value (net cash above the
 -- market cap) gives a negative multiple, the cheapest there is, for the company and its peers.
 -- basis: 'peers' when the peer comparison is used; 'broad' when the aggregated industry
@@ -50,8 +52,9 @@ peer_stats AS (
 benchmarks AS (
     SELECT
         m.slug, b.as_of AS benchmark_as_of, b.firms AS benchmark_firms,
-        CASE m.metric WHEN 'ev_ebitda' THEN b.ev_ebitda WHEN 'pe' THEN b.pe ELSE b.ev_sales END
-            AS benchmark
+        CASE m.metric
+            WHEN 'ev_ebitda' THEN b.ev_ebitda WHEN 'pe' THEN b.pe WHEN 'ev_sales' THEN b.ev_sales
+        END AS benchmark
     FROM metric_of AS m
     JOIN main.raw_industry_benchmarks AS b
         ON b.industry = m.benchmark_industry AND b.region = m.benchmark_region
@@ -67,6 +70,7 @@ latest_year AS (
 own_figures AS (
     SELECT
         v.slug, v.market_cap, v.enterprise_value,
+        CASE WHEN v.net_debt < 0 THEN -v.net_debt END AS net_cash,
         CASE WHEN v.ttm_source = 'filed' THEN v.ebitda ELSE a.ebitda END AS ebitda,
         CASE WHEN v.ttm_source = 'filed' THEN v.net_income ELSE a.net_income END AS net_income,
         CASE WHEN v.ttm_source = 'filed' THEN v.revenue ELSE a.revenue END AS revenue
@@ -82,7 +86,8 @@ company AS (
         coalesce(h.value, CASE m.metric
             WHEN 'ev_ebitda' THEN CASE WHEN v.ebitda > 0 THEN v.enterprise_value / v.ebitda END
             WHEN 'pe' THEN CASE WHEN v.net_income > 0 THEN v.market_cap / v.net_income END
-            ELSE CASE WHEN v.revenue > 0 THEN v.enterprise_value / v.revenue END
+            WHEN 'ev_sales' THEN CASE WHEN v.revenue > 0 THEN v.enterprise_value / v.revenue END
+            WHEN 'price_cash' THEN v.market_cap / v.net_cash
         END) AS reported,
         coalesce(b.peer_data, 'ttm') AS peer_data
     FROM metric_of AS m
@@ -97,7 +102,7 @@ judged AS (
     SELECT
         c.*,
         (c.ttm / c.reported - 1) * 100 AS ttm_gap_pct,
-        c.peer_data = 'reported'
+        c.peer_data = 'reported' OR c.metric = 'price_cash'
             OR (c.reported <> 0 AND abs(c.ttm / c.reported - 1) <= l.ttm_tolerance)
             OR (c.reported IS NULL AND c.ttm IS NOT NULL) AS trusted,
         coalesce(s.peers_used, 0) AS peers_used, s.peer_median, s.peer_low, s.peer_high,
@@ -124,7 +129,8 @@ compared AS (
     SELECT
         *,
         CASE
-            WHEN basis = 'peers' AND peer_data = 'reported' THEN reported
+            WHEN basis = 'peers' AND (peer_data = 'reported' OR metric = 'price_cash')
+                THEN reported
             WHEN basis = 'peers' THEN ttm
             ELSE coalesce(reported, ttm)
         END AS value,

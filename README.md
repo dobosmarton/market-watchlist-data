@@ -175,9 +175,14 @@ What feeds it:
   look cheap.
 - **Industries** live in `industries/<key>.yaml` (gitignored); `industries.example/`
   explains each field. A file names the watchlist companies in a narrow industry, the
-  multiple it is valued on (EV/EBITDA, P/E for banks, EV/Sales for loss-makers), five to
-  eight listed peers by Yahoo symbol, and two readings kept apart: the long-term trend and
-  the hype cycle, each with dated, sourced evidence.
+  multiple it is valued on (EV/EBITDA, P/E for banks, EV/Sales for loss-makers, price to
+  net cash for early-stage companies that live on the cash they raised), five to eight
+  listed peers by Yahoo symbol, and two readings kept apart: the long-term trend and the
+  hype cycle, each with dated, sourced evidence.
+- **Price to net cash** is the market cap over cash and short-term investments less debt;
+  below 1 a share trades below the cash its company holds. The company's own comes from its
+  latest filed balance sheet, its peers' from Yahoo or their typed reports. It has no
+  aggregated industry average and, for now, no own-history comparison.
 - **Peers**: `wl refresh peers` fetches Yahoo's raw amounts (market cap, EBITDA, debt,
   cash, profit, revenue) for every peer and watchlist company into `raw_listing_figures`
   (with a `source` column, so another provider can fill it too). Every multiple is worked

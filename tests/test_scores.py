@@ -57,6 +57,31 @@ def with_peers(store: Store, *peers: float, company: float = REPORTED) -> None:
     ])  # fmt: skip
 
 
+def cash_figures(
+    symbol: str, net_cash: float, slug: str | None = None, *, market_cap: float = 1000.0
+) -> ListingFigures:
+    """Yahoo figures in USD of a loss-maker holding this much cash and no debt."""
+    return ListingFigures(
+        symbol=symbol, slug=slug, name=symbol, as_of=TODAY, ccy="USD", fin_ccy="USD",
+        market_cap=market_cap, ebitda=-100.0, debt=0.0, cash=net_cash, net_income=-120.0,
+        revenue=5.0, change_52w=0.0, source="yahoo",
+    )  # fmt: skip
+
+
+def with_cash_peers(store: Store, *net_cash: float, company: float = 5.0) -> None:
+    """Yahoo's price to net cash for ACME (`company`) and for peers A, B, C (market cap 1,000)."""
+    store.upsert_listing_figures([
+        cash_figures("ACME", 1e9, "acme", market_cap=company * 1e9),
+        *(cash_figures(symbol, cash) for symbol, cash in zip("ABC", net_cash, strict=True)),
+    ])  # fmt: skip
+
+
+def with_net_cash(store: Store, investments: float = 1.5e9) -> None:
+    """ACME's fiscal 2024 with short-term investments: 1bn of net cash by default."""
+    held = us_fact("ShortTermInvestments", investments, start=None, end=date(2024, 12, 31))
+    store.replace_facts("acme", [*acme_facts(), held])
+
+
 def with_history(store: Store, *closes: float) -> None:
     """Month-end closes from April 2025 on (ACME's fiscal 2024 is known from April 2025)."""
     months = [date(2025 + (3 + n) // 12, (3 + n) % 12 + 1, 28) for n in range(len(closes))]
@@ -287,6 +312,78 @@ def test_a_spin_off_without_an_annual_share_count_is_valued_on_its_trailing_fili
     (trailing,) = loaded.query("SELECT pe_ttm FROM valuation WHERE slug = 'acme'")
 
     assert compared(loaded)["reported"] == pytest.approx(float(str(trailing["pe_ttm"])))
+
+
+# ---------------------------------------------------------------- price to net cash
+def test_a_company_is_compared_with_its_peers_on_price_to_net_cash(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_net_cash(loaded)  # a market cap of 5bn over 1bn of net cash: 5.0
+    with_industry(loaded, tmp_path, metric="price_cash")
+    with_cash_peers(loaded, 100.0, 150.0, 200.0)  # 10.0, 6.7 and 5.0
+
+    row = compared(loaded)
+
+    assert (row["basis"], row["value"]) == ("peers", pytest.approx(5.0))
+    assert row["peer_median"] == pytest.approx(6.667, abs=1e-3)
+    assert parts(loaded)["peers"] == pytest.approx(1.0, abs=1e-3)
+    assert reasons(loaded)["peers"] == (
+        "Price to net cash of 5.0 is 25% below the median of 3 Widgets peers (6.7, on trailing "
+        "twelve-month figures)."
+    )
+
+
+def test_the_companys_price_to_net_cash_comes_from_its_own_balance_sheet(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_net_cash(loaded)
+    with_industry(loaded, tmp_path, metric="price_cash")
+    with_cash_peers(loaded, 100.0, 150.0, 200.0, company=10.0)  # Yahoo's market cap is twice
+
+    row = compared(loaded)
+
+    assert (row["value"], row["ttm"], row["trusted"]) == (
+        pytest.approx(5.0), pytest.approx(10.0), True,
+    )  # fmt: skip
+
+
+def test_price_to_net_cash_never_falls_back_to_the_broad_average(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_net_cash(loaded)
+    benchmark = {"industry": "Machinery", "region": "Europe"}
+    with_industry(loaded, tmp_path, metric="price_cash", benchmark=benchmark)
+    loaded.replace_benchmarks("Europe", [IndustryBenchmark(
+        source="damodaran", region="Europe", industry="Machinery", as_of=date(2026, 1, 5),
+        firms=210, ev_ebitda=15.0, pe=20.0, ev_sales=3.0,
+    )])  # fmt: skip
+
+    row = compared(loaded)  # no peer has figures, and there is no average to stand in
+
+    assert (row["benchmark"], row["basis"]) == (None, None)
+    assert "peers" not in parts(loaded)
+
+
+def test_a_company_below_its_net_cash_says_so(loaded: Store, tmp_path: Path) -> None:
+    with_net_cash(loaded, 6e9)  # 5.5bn of net cash against a market cap of 5bn
+    with_industry(loaded, tmp_path, metric="price_cash")
+    with_cash_peers(loaded, 400.0, 500.0, 600.0)  # 2.5, 2.0 and 1.7
+
+    assert reasons(loaded)["peers"] == (
+        "It trades below its net cash: its price to net cash of 0.9 is 55% below the median of "
+        "3 Widgets peers (2.0, on trailing twelve-month figures)."
+    )
+
+
+def test_an_industry_on_price_to_net_cash_has_no_history_part(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_notes(loaded)
+    with_net_cash(loaded)
+    with_industry(loaded, tmp_path, metric="price_cash")
+    with_history(loaded, *[30.0 + n for n in range(36)])
+
+    assert "history" not in parts(loaded)
 
 
 # ---------------------------------------------------------------- the industry readings

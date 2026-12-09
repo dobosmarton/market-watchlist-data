@@ -108,7 +108,8 @@ TABLES = {
     "metric, cyclical, the long-term trend and the hype reading with summaries; "
     "raw_industry_members places watchlist companies, raw_peers lists the peers",
     "listing_multiples": "one row per listed share (watchlist companies and peers), basis and "
-    "metric (ev_ebitda, pe, ev_sales): every multiple worked out the same way at today's market "
+    "metric (ev_ebitda, pe, ev_sales, price_cash = market cap over cash less debt): every "
+    "multiple worked out the same way at today's market "
     "cap and ECB rates, over a source's raw trailing twelve-month amounts (basis ttm; source "
     "says which) or a peer's typed annual report (basis reported, per industry)",
     "peer_multiples": "one row per industry peer: its multiple from its annual report "
@@ -118,7 +119,8 @@ TABLES = {
     "peer_valuation": "one row per watchlist company with an industry: its multiple against "
     "the peer median (basis peers) or the aggregated industry average (basis broad), "
     "relative_pct, peers_used; trusted false when its trailing multiple is more than 25% off "
-    "its own report (ttm_gap_pct) and its peers are not yet on reported figures",
+    "its own report (ttm_gap_pct) and its peers are not yet on reported figures; on "
+    "price_cash the company is valued on its own filed balance sheet, with no broad average",
     "raw_industry_benchmarks": "aggregated industry averages by region (Damodaran, NYU Stern, "
     "yearly): ev_ebitda, pe, ev_sales, firms",
     "score_parts": "one row per company and part of the decision score (thesis, history, "
@@ -880,8 +882,10 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         Two readings, kept apart: long_term_level (the structural trend over five to ten
         years: strong_headwind to strong_tailwind) and hype_level (the market's mood: none,
         building, peak, deflating, washed_out), each with a summary, the review date and
-        dated, sourced evidence. metric is what the industry is valued on; cyclical means its
-        companies are compared with their past on a five-year average of EBITDA.
+        dated, sourced evidence. metric is what the industry is valued on (ev_ebitda, pe,
+        ev_sales, or price_cash: market cap over net cash, for early-stage companies);
+        cyclical means its companies are compared with their past on a five-year average of
+        EBITDA.
         """
         return read(industries_of)
 

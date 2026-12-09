@@ -3,8 +3,8 @@ MODEL (
     kind VIEW
 );
 
--- Each industry peer's multiple on the metric its industry file names, on both bases of
--- marts.listing_multiples:
+-- Each industry peer's multiple on the metric its industry file names (ev_ebitda, pe,
+-- ev_sales or price_cash), on both bases of marts.listing_multiples:
 --   reported  over the figures typed in from its latest annual report
 --   ttm       over a data source's raw trailing twelve-month amounts
 -- A typed `value` replaces both. peer_data is the industry's basis: 'reported' once at least

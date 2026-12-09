@@ -5,7 +5,7 @@ MODEL (
 
 -- Every valuation multiple of a listed share, a watchlist company or an industry peer, is
 -- worked out here and only here: one row per share, basis and metric (ev_ebitda, pe,
--- ev_sales). The basis says whose figures it divides by:
+-- ev_sales, price_cash). The basis says whose figures it divides by:
 --   ttm       a data source's raw trailing twelve-month amounts (raw_listing_figures; its
 --             ready-made ratios are never used, since they can mix the listing's and the
 --             accounts' currency)
@@ -17,9 +17,10 @@ MODEL (
 -- short-term investments (typed for peers; a data source's cash includes them already) and
 -- equity-accounted stakes, whose profit EBITDA leaves out. A peer's typed one-off gains come
 -- off its EBITDA, as ours do (marts.fin_annual). A multiple on a loss or a negative EBITDA is
--- empty.
+-- empty. price_cash is the market cap over net cash (cash and short-term investments less
+-- debt), empty without net cash: below 1, the share trades below the cash the company holds.
 WITH metrics AS (
-    SELECT * FROM (VALUES ('ev_ebitda'), ('pe'), ('ev_sales')) AS t(metric)
+    SELECT * FROM (VALUES ('ev_ebitda'), ('pe'), ('ev_sales'), ('price_cash')) AS t(metric)
 ),
 
 rate AS (
@@ -62,7 +63,8 @@ valued AS (
     SELECT
         *,
         market_cap + coalesce(debt, 0) - cash - coalesce(short_term_investments, 0)
-            - coalesce(associates, 0) AS enterprise_value
+            - coalesce(associates, 0) AS enterprise_value,
+        cash + coalesce(short_term_investments, 0) - coalesce(debt, 0) AS net_cash
     FROM priced
 )
 
@@ -73,6 +75,7 @@ SELECT
         WHEN 'ev_ebitda' THEN CASE WHEN v.ebitda > 0 THEN v.enterprise_value / v.ebitda END
         WHEN 'pe' THEN CASE WHEN v.net_income > 0 THEN v.market_cap / v.net_income END
         WHEN 'ev_sales' THEN CASE WHEN v.revenue > 0 THEN v.enterprise_value / v.revenue END
+        WHEN 'price_cash' THEN CASE WHEN v.net_cash > 0 THEN v.market_cap / v.net_cash END
     END AS value
 FROM valued AS v
 CROSS JOIN metrics AS m
