@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from wl.mcp_server import industries_of, score_of, scores_of, thesis_of
-from wl.models import IndustryBenchmark, ListingFigures, MonthlyClose, PriceHistory
+from wl.models import Fact, IndustryBenchmark, ListingFigures, MonthlyClose, PriceHistory
 from wl.sources.trades import TradeEntry, to_trades
 
 from .conftest import (
@@ -612,6 +612,31 @@ def test_the_scores_tool_ranks_the_companies(loaded: Store, tmp_path: Path) -> N
     (ranked,) = scores_of(loaded)
 
     assert (ranked["slug"], ranked["verdict"]) == ("acme", "buy")
+
+
+def test_the_scores_tool_lists_companies_with_a_verdict_first(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_scored_company(loaded, tmp_path)
+    with_notes(loaded, "weakened")  # ACME: a verdict, on a lower score
+    # euro-co: no notes and no industry, only a long runway, so a high score and no verdict
+    year = {"start": date(2025, 1, 1), "end": date(2025, 12, 31)}
+    loaded.replace_facts("euro-co", [
+        Fact(slug="euro-co", taxonomy="ifrs-full", tag=tag, unit="EUR", period_start=start,
+             period_end=year["end"], value=value, form="ESEF", source="esef", source_url="u")
+        for tag, value, start in (
+            ("ProfitLossFromOperatingActivities", -2e8, year["start"]),
+            ("ProfitLoss", -2e8, year["start"]),
+            ("CashFlowsFromUsedInOperatingActivities", -1.5e8, year["start"]),
+            ("CashAndCashEquivalents", 1e9, None),
+        )
+    ])  # fmt: skip
+
+    ranked = scores_of(loaded)
+
+    assert [row["slug"] for row in ranked] == ["acme", "euro-co"]
+    assert (ranked[0]["verdict"] is not None, ranked[1]["verdict"]) == (True, None)
+    assert float(str(ranked[1]["score"])) > float(str(ranked[0]["score"]))
 
 
 def test_the_score_tool_explains_one_company(loaded: Store, tmp_path: Path) -> None:

@@ -353,11 +353,14 @@ def positions_of(store: Store, today: date) -> Row:
 
 
 def scores_of(store: Store) -> list[Row]:
-    """Rank every company by its decision score, with its verdict and main reasons."""
+    """Rank every company by its decision score, with its verdict and main reasons.
+
+    Companies with a verdict come first: a score without one may rest on a single part.
+    """
     rows = store.query(
         "SELECT slug, name, round(score, 1) AS score, verdict, action, gate, coverage_pct, "
         "parts, ruleset, held, view, reasons, as_of FROM scores "
-        "ORDER BY score DESC NULLS LAST, slug"
+        "ORDER BY verdict IS NULL, score DESC NULLS LAST, slug"
     )
     return [_cleaned(row) for row in rows]
 
@@ -856,7 +859,8 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         a view our research has formed: an open or weakened thesis never scores it, and an
         open one that would says "research first" in action. coverage_pct says how much of
         the weight had data; a verdict needs the thesis and one valuation part (history or
-        peers). reasons are the two parts that move the score most. It is a screen on our
+        peers). Companies with a verdict are listed first, then those without, each by
+        score. reasons are the two parts that move the score most. It is a screen on our
         research and filed figures, not a finished valuation; for the full picture of one
         company: `score`.
         """
