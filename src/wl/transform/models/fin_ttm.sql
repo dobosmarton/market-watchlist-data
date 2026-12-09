@@ -16,7 +16,7 @@ MODEL (
 -- write-downs are detected, never summed, so EBITDA is trailing only when the fiscal year
 -- needed neither and the year to date has no write-down.
 -- The balance sheet and the diluted share count come from the latest interim period,
--- falling back to the annual report.
+-- falling back to the annual report; balance_sheet_end is the date the cash is from.
 WITH latest_fy AS (
     SELECT * FROM marts.fin_annual
     QUALIFY row_number() OVER (PARTITION BY slug ORDER BY period_end DESC) = 1
@@ -112,7 +112,7 @@ quarter_shares AS (
 ),
 quarter_end AS (
     -- the balance sheet (marts.balance_sheet) and the shares at the newest interim period end
-    SELECT n.slug, b.cash, b.short_term_investments, b.debt, s.shares_diluted
+    SELECT n.slug, n.period_end, b.cash, b.short_term_investments, b.debt, s.shares_diluted
     FROM newest_quarter AS n
     LEFT JOIN marts.balance_sheet AS b
         ON b.slug = n.slug AND b.period_end = n.period_end AND b.basis = 'interim'
@@ -183,6 +183,7 @@ combined AS (
         CASE
             WHEN b.cash IS NOT NULL THEN b.short_term_investments ELSE y.short_term_investments
         END AS short_term_investments,
+        CASE WHEN b.cash IS NOT NULL THEN b.period_end ELSE y.period_end END AS balance_sheet_end,
         coalesce(b.debt, y.debt) AS debt,
         coalesce(b.shares_diluted, y.shares_diluted) AS shares_diluted,
         -- a figure worked out from two others never mixes periods: all its parts trailing, or
@@ -225,6 +226,7 @@ SELECT
     dna,
     cash,
     short_term_investments,
+    balance_sheet_end,
     debt,
     shares_diluted,
     op_margin_pct,

@@ -16,10 +16,10 @@ from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.store import Store
 
 from .conftest import (
-    H1_2024,
     H1_2025,
     acme_facts,
     acme_prior_year,
+    first_halves,
     half_year,
     make_company,
     manual_fact,
@@ -397,14 +397,6 @@ def test_the_quarter_end_debt_counts_every_borrowing_once(loaded: Store) -> None
     ]
     loaded.replace_facts("acme", [*acme_facts(), *half_year(), *quarter_end])
     assert one(loaded, "SELECT debt FROM fin_ttm WHERE slug = 'acme'") == (8.5e8,)
-
-
-def first_halves(tag: str, this_year: float, last_year: float) -> list[Fact]:
-    """Build a flow's first half of 2025 and its comparative, as ACME's 10-Q gives them."""
-    return [
-        quarterly_fact(tag, this_year, start=H1_2025[0], end=H1_2025[1]),
-        quarterly_fact(tag, last_year, start=H1_2024[0], end=H1_2024[1]),
-    ]
 
 
 OP_INCOME_UP_50M = first_halves("OperatingIncomeLoss", 1.5e8, 1e8)

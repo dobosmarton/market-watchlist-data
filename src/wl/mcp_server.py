@@ -71,6 +71,11 @@ TABLES = {
     "short-term investments and debt in the reporting currency, worked out once for fin_annual "
     "and fin_ttm; net debt takes off cash and short-term investments",
     "fin_gaps": "companies whose latest fiscal year misses concepts (missing is a list)",
+    "funding": "one row per company: burns_cash (an operating loss and cash going out of "
+    "operations over the same period, filed figures only), cash_burn (capex less operating "
+    "cash flow) over the trailing twelve months where filed interim figures give every flow, "
+    "else the fiscal year (basis, period_end), cash and short-term investments of the newest "
+    "balance sheet (balance_sheet_end) and runway_years, how many years of burn they cover",
     "valuation": "one row per company: ratios on fin_ttm; money in the reporting currency "
     "except price and market_cap_quote (quote currency) and market_cap_eur (EUR); full units",
     "price_signals": "one row per company as of its latest close (quote currency): returns, "

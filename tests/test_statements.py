@@ -419,6 +419,27 @@ def test_a_sources_trailing_figures_never_reach_the_decision_score(
     )  # fmt: skip
 
 
+def test_a_sources_trailing_operating_income_never_decides_who_burns_cash(
+    listed: Store,
+) -> None:
+    # the filed year made an operating profit while cash went out; Yahoo's quarters, trusted
+    # because its fiscal year agrees with the filed one, add up to a loss
+    cash_out = Fact(
+        slug="euro-co", taxonomy="ifrs-full", tag="CashFlowsFromUsedInOperatingActivities",
+        unit="EUR", period_start=date(2025, 1, 1), period_end=FY, value=-1e8, form="ESEF",
+        source="esef", source_url="u",
+    )  # fmt: skip
+    listed.replace_facts("euro-co", [*esef_year(), cash_out])
+    listed.replace_statement_figures(
+        "euro-co", statements(replace(EURO_CO, as_reported=(-1e8,) * 4))
+    )
+
+    (row,) = listed.query("SELECT burns_cash, basis, op_income FROM funding WHERE slug = 'euro-co'")
+
+    assert trailing(listed)["op_income"] == -4e8
+    assert (row["burns_cash"], row["basis"], row["op_income"]) == (False, "annual", 4e8)
+
+
 def test_financials_latest_names_its_trailing_figures(listed: Store) -> None:
     latest = financials_of(with_euro_co(listed), "euro-co", years=1)["latest"]
     assert isinstance(latest, dict)  # narrows the tool's result for the check below

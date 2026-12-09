@@ -151,6 +151,14 @@ def quarterly_fact(
     return fact.model_copy(update={"form": "10-Q", "filed": date(2025, 8, 1)})
 
 
+def first_halves(tag: str, this_year: float, last_year: float) -> list[Fact]:
+    """Build a flow's first half of 2025 and its comparative, as ACME's 10-Q gives them."""
+    return [
+        quarterly_fact(tag, this_year, start=H1_2025[0], end=H1_2025[1]),
+        quarterly_fact(tag, last_year, start=H1_2024[0], end=H1_2024[1]),
+    ]
+
+
 def half_year(*, without_prior: str | None = None) -> list[Fact]:
     """ACME's 2025 half-year 10-Q: year to date, last year's comparatives, the balance sheet."""
     facts = [
@@ -186,6 +194,36 @@ def fiscal_year(
         us_fact("WeightedAverageNumberOfDilutedSharesOutstanding", shares, start=start, end=end,
                 unit="shares"),
     ]  # fmt: skip
+
+
+def burning_year(  # noqa: PLR0913
+    *,
+    op_income: float = -200e6,
+    cfo: float = -150e6,
+    capex: float | None = 50e6,
+    cash: float = 400e6,
+    investments: float | None = None,
+    revenue: float | None = None,
+) -> list[Fact]:
+    """ACME's fiscal 2024 as a company living on its cash: a loss, cash going out, no debt."""
+    y0, y1 = date(2024, 1, 1), date(2024, 12, 31)
+    facts = [
+        us_fact("OperatingIncomeLoss", op_income, start=y0, end=y1),
+        us_fact("NetIncomeLoss", op_income, start=y0, end=y1),  # anchors a year without sales
+        us_fact("NetCashProvidedByUsedInOperatingActivities", cfo, start=y0, end=y1),
+        us_fact("CashAndCashEquivalentsAtCarryingValue", cash, start=None, end=y1),
+        us_fact(
+            "WeightedAverageNumberOfDilutedSharesOutstanding", 100e6,
+            start=y0, end=y1, unit="shares",
+        ),
+    ]  # fmt: skip
+    if capex is not None:
+        facts.append(us_fact("PaymentsToAcquirePropertyPlantAndEquipment", capex, start=y0, end=y1))
+    if investments is not None:
+        facts.append(us_fact("ShortTermInvestments", investments, start=None, end=y1))
+    if revenue is not None:
+        facts.append(us_fact("Revenues", revenue, start=y0, end=y1))
+    return facts
 
 
 def acme_facts(*, without: str | None = None) -> list[Fact]:
