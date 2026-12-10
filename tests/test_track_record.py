@@ -323,8 +323,9 @@ def test_an_outcome_waits_for_its_horizon(loaded: Store) -> None:
 
     assert [(r["horizon"], r["due"]) for r in rows] == [
         (3, date(2025, 4, 30)), (6, date(2025, 7, 31)), (12, date(2026, 1, 31)),
+        (24, date(2027, 1, 31)), (36, date(2028, 1, 31)),
     ]  # fmt: skip
-    assert [r["return_pct"] is None for r in rows] == [False, True, True]
+    assert [r["horizon"] for r in rows if r["return_pct"] is not None] == [3]  # passed so far
 
 
 def test_a_buy_that_beat_the_index_counts_as_a_hit(loaded: Store) -> None:

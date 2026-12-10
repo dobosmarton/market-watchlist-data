@@ -262,9 +262,9 @@ still counts. `wl refresh history` also fetches ten years of monthly closes for 
 and for a world index fund in EUR (`WL_BENCHMARK_INDEX`, iShares Core MSCI World), with
 dividends reinvested.
 
-- Each company's last score of a month is measured from that month-end over 3, 6 and 12
-  months: its return against the median of its industry's peers (each in its own currency)
-  and, in EUR, against the index (`marts.score_outcomes`).
+- Each company's last score of a month is measured from that month-end over 3, 6, 12, 24 and
+  36 months (`marts.return_horizons`): its return against the median of its industry's peers
+  (each in its own currency) and, in EUR, against the index (`marts.score_outcomes`).
 - `marts.track_record` sums the verdicts up: average excess return and how often a buy beat
   the benchmark or a sell lagged it. `marts.part_record` shows for each part whether a higher
   part score went with a better return (the rank correlation within each month, averaged),

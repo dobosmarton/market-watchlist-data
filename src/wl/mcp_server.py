@@ -143,7 +143,8 @@ TABLES = {
     "(score, verdict, gate, held, thresholds, ruleset: null before rulesets, when every "
     "company was established); never rewritten, kept when a company leaves; score_part_log "
     "has each part's score, weight and metric",
-    "forward_returns": "one row per company, month-end and horizon (3, 6, 12 months): what "
+    "return_horizons": "the horizons, in months, over which the track record measures returns",
+    "forward_returns": "one row per company, month-end and horizon (return_horizons): what "
     "followed, dividends included: return_pct (own currency), return_eur_pct, the peers' "
     "median return, the benchmark index (EUR) and the excess over each (percentage points)",
     "score_outcomes": "one row per logged company-month and horizon: the score, verdict, "
@@ -419,9 +420,11 @@ def _peers_of(store: Store, slug: str) -> list[Row]:
 
 _TRACK_RECORD_CAVEATS = (
     "Fewer than 12 months of outcomes (meaningful false) is mostly noise: do not change the "
-    "weights on it. Monthly observations over 6 and 12 months overlap, so neighbouring months "
-    "are not independent. The backtest covers only the own-history part, on companies chosen "
-    "today (survivors, and our selection), with today's industry and multiple: read it as a "
+    "weights on it. Monthly observations over 6 months or more overlap, so neighbouring months "
+    "are not independent. An outcome is known only once its horizon has passed, so the "
+    "longest horizons have no logged outcomes for years; until then only the backtest reads "
+    "them. The backtest covers only the own-history part, on companies chosen today "
+    "(survivors, and our selection), with today's industry and multiple: read it as a "
     "direction, not proof."
 )
 
@@ -906,8 +909,8 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         """How accurate the decision score has been, and which parts earn their weight.
 
         Every refresh logs each company's score and parts. logged: since when, how many
-        months, and the next date an outcome becomes known; verdicts: per horizon (3, 6, 12
-        months), verdict and benchmark, how the stocks did against their industry's peers
+        months, and the next date an outcome becomes known; verdicts: per horizon (months, see
+        return_horizons), verdict and benchmark, how the stocks did against their industry's peers
         (each in its own currency) and against a world index in EUR, dividends included:
         average excess return and hit_pct (a buy that beat the benchmark, a sell that
         lagged it); parts: per part, mean_ic (above 0, a higher part score went with a
