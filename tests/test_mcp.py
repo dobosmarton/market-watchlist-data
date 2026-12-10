@@ -35,7 +35,7 @@ from wl.mcp_server import (
 from wl.pipeline import Job, RunReport
 from wl.store import Store
 
-from .conftest import acme_facts, acme_prior_year
+from .conftest import acme_facts, acme_prior_year, manual_fact
 
 if TYPE_CHECKING:
     from mcp.server import MCPServer
@@ -110,6 +110,12 @@ def test_financials_are_in_millions_with_the_latest_figures(loaded: Store) -> No
     latest = result["latest"]
     assert isinstance(latest, dict)
     assert (latest["basis"], latest["revenue"]) == ("annual", 2000.0)
+
+
+def test_financials_give_each_year_its_balance_sheet_in_millions(loaded: Store) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), manual_fact("equity", 1.5e9, flow=False)])
+    (year,) = rows(financials_of(loaded, "acme", years=10)["years"])
+    assert (year["equity"], year["total_assets"]) == (1500.0, None)
 
 
 def test_prices_cover_the_last_days(loaded: Store) -> None:

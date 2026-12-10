@@ -7,8 +7,9 @@ MODEL (
 -- out in one place:
 -- basis 'annual' at the fiscal year ends of the annual reports (and typed years, as
 -- marts.fin_annual_long chooses them), basis 'interim' at the period ends of 10-Qs and typed
--- interim periods. marts.fin_annual and marts.fin_ttm read it. Its concepts are the instants
--- (concepts.INSTANTS).
+-- interim periods. marts.fin_annual and marts.fin_ttm read it. It reads only the concepts it
+-- works out (worked_out): other year-end figures (equity, total assets) go to fin_annual
+-- directly, and a date that gives only those has no row here.
 -- Debt counts every borrowing once, from whichever level the filing tags (concepts.py):
 -- all borrowings (debt_total); long-term debt with its current portion (debt_long_term) plus
 -- short-term borrowings; or the non-current part plus the current part, where the current
@@ -17,10 +18,17 @@ MODEL (
 -- current portion is one item tagged twice and counts once.
 -- Short-term investments are a filer's own line for them (the largest, concepts.LARGEST_WINS),
 -- else its cash-and-short-term-investments line less its cash.
-WITH annual AS (
+WITH worked_out AS (
+    SELECT unnest([
+        'cash', 'short_term_investments', 'cash_and_short_term_investments', 'debt_total',
+        'debt_long_term', 'debt_noncurrent', 'debt_current_total', 'debt_current',
+        'short_term_borrowings'
+    ]) AS concept
+),
+annual AS (
     SELECT slug, period_end, 'annual' AS basis, concept, value
     FROM marts.fin_annual_long
-    WHERE concept IN (SELECT concept FROM main.concept_map WHERE kind = 'instant')
+    WHERE concept IN (SELECT concept FROM worked_out)
 ),
 interim AS (
     -- one value per concept and date: best tag first, then the latest filing
@@ -30,7 +38,7 @@ interim AS (
     JOIN main.companies AS c ON c.slug = f.slug
     WHERE (f.form LIKE '10-Q%' OR f.form = 'interim')
       AND f.period_start IS NULL
-      AND m.kind = 'instant'
+      AND m.concept IN (SELECT concept FROM worked_out)
       AND f.unit = c.reporting_ccy
     QUALIFY row_number() OVER (
         PARTITION BY f.slug, m.concept, f.period_end

@@ -21,9 +21,13 @@ MANUAL_TAXONOMY = "manual"
 
 class Concept(StrEnum):
     REVENUE = "revenue"
+    GROSS_PROFIT = "gross_profit"
+    COST_OF_REVENUE = "cost_of_revenue"
     OPERATING_INCOME = "op_income"
     NET_INCOME = "net_income"
+    INTEREST_EXPENSE = "interest_expense"
     OPERATING_CASH_FLOW = "cfo"
+    SHARE_BASED_PAY = "share_based_pay"
     CAPEX = "capex"
     DEPRECIATION = "dna"
     DEPRECIATION_PPE = "dep_ppe"
@@ -44,6 +48,8 @@ class Concept(StrEnum):
     DEBT_CURRENT_TOTAL = "debt_current_total"
     DEBT_CURRENT = "debt_current"
     SHORT_TERM_BORROWINGS = "short_term_borrowings"
+    EQUITY = "equity"
+    TOTAL_ASSETS = "total_assets"
     SHARES_DILUTED = "shares_diluted"
     SHARES_BASIC = "shares_basic"
     SHARES_OUTSTANDING = "shares_outstanding"
@@ -63,6 +69,8 @@ INSTANTS = frozenset(
         Concept.DEBT_CURRENT_TOTAL,
         Concept.DEBT_CURRENT,
         Concept.SHORT_TERM_BORROWINGS,
+        Concept.EQUITY,
+        Concept.TOTAL_ASSETS,
     }
 )
 
@@ -79,6 +87,7 @@ LARGEST_WINS = frozenset(
         Concept.IMPAIRMENT_INTANGIBLE,
         Concept.IMPAIRMENT_TANGIBLE,
         Concept.SHORT_TERM_INVESTMENTS,
+        Concept.COST_OF_REVENUE,
     }
 )
 
@@ -99,6 +108,14 @@ TAGS: dict[Concept, list[tuple[str, str]]] = {
         ("ifrs-full", "Revenue"),
         ("ifrs-full", "RevenueFromContractsWithCustomers"),
     ],
+    # Revenue less the cost of revenue; fin_annual works it out from COST_OF_REVENUE for a filer
+    # that tags no gross profit line.
+    Concept.GROSS_PROFIT: [("us-gaap", "GrossProfit"), ("ifrs-full", "GrossProfit")],
+    Concept.COST_OF_REVENUE: [
+        ("us-gaap", "CostOfRevenue"),
+        ("us-gaap", "CostOfGoodsAndServicesSold"),
+        ("ifrs-full", "CostOfSales"),
+    ],
     Concept.OPERATING_INCOME: [
         ("us-gaap", "OperatingIncomeLoss"),
         ("ifrs-full", "ProfitLossFromOperatingActivities"),
@@ -109,10 +126,28 @@ TAGS: dict[Concept, list[tuple[str, str]]] = {
         ("ifrs-full", "ProfitLossAttributableToOwnersOfParent"),
         ("ifrs-full", "ProfitLoss"),
     ],
+    # The interest on borrowings that operating profit has to cover: the non-operating line
+    # first where a filer splits it out; under IFRS the finance costs, lease interest included.
+    Concept.INTEREST_EXPENSE: [
+        ("us-gaap", "InterestExpenseNonoperating"),
+        ("us-gaap", "InterestExpense"),
+        ("us-gaap", "InterestExpenseDebt"),
+        ("us-gaap", "InterestAndDebtExpense"),
+        ("ifrs-full", "FinanceCosts"),
+        ("ifrs-full", "InterestExpense"),
+    ],
     Concept.OPERATING_CASH_FLOW: [
         ("us-gaap", "NetCashProvidedByUsedInOperatingActivities"),
         ("us-gaap", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"),
         ("ifrs-full", "CashFlowsFromUsedInOperatingActivities"),
+    ],
+    # The non-cash charge the cash flow statement adds back, so free cash flow can be taken
+    # after it; the expense from the notes where the add-back is not tagged.
+    Concept.SHARE_BASED_PAY: [
+        ("us-gaap", "ShareBasedCompensation"),
+        ("us-gaap", "AllocatedShareBasedCompensationExpense"),
+        ("ifrs-full", "AdjustmentsForSharebasedPayments"),
+        ("ifrs-full", "ExpenseFromSharebasedPaymentTransactionsWithEmployees"),
     ],
     Concept.CAPEX: [
         ("us-gaap", "PaymentsToAcquirePropertyPlantAndEquipment"),
@@ -265,6 +300,15 @@ TAGS: dict[Concept, list[tuple[str, str]]] = {
     # operating profit from disposals or remeasurements of businesses or non-current assets,
     # and bargain purchases; never restructuring or litigation. EBITDA leaves them out.
     Concept.ONE_OFF_GAINS: [],
+    # Total equity, non-controlling interests included: the capital beside net debt that the
+    # consolidated operating profit earns on. The owners' share where no total is tagged.
+    Concept.EQUITY: [
+        ("us-gaap", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"),
+        ("us-gaap", "StockholdersEquity"),
+        ("ifrs-full", "Equity"),
+        ("ifrs-full", "EquityAttributableToOwnersOfParent"),
+    ],
+    Concept.TOTAL_ASSETS: [("us-gaap", "Assets"), ("ifrs-full", "Assets")],
     Concept.SHARES_DILUTED: [
         ("us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding"),
         ("ifrs-full", "AdjustedWeightedAverageShares"),

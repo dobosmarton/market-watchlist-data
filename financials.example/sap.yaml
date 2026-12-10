@@ -17,6 +17,12 @@
 #   debt_total      borrowings, excluding lease liabilities (or debt_noncurrent + debt_current)
 #   shares_diluted  diluted weighted average number of shares
 #   eps_diluted     diluted EPS in currency units (not scaled)
+#   gross_profit    revenue less the cost of sales (leave out where the report has no cost of
+#                   sales line)
+#   interest_expense  finance costs: interest on borrowings and lease liabilities
+#   share_based_pay   share-based payment expense, as the cash flow statement adds it back
+#   equity          total equity, non-controlling interests included
+#   total_assets    total assets
 #
 # Optional, for a company that publishes interim reports no source reads (a half-year
 # report, say): `interim:`, a list of periods from the start of the fiscal year, each with

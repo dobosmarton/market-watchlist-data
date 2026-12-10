@@ -85,6 +85,11 @@ class _Figures(_Entry):
     debt_total: float | None = None  # borrowings, excluding lease liabilities
     debt_noncurrent: float | None = None
     debt_current: float | None = None
+    gross_profit: float | None = None  # revenue less the cost of sales
+    interest_expense: float | None = None  # finance costs: interest on borrowings and leases
+    share_based_pay: float | None = None  # the cash flow statement's add-back
+    equity: float | None = None  # total, non-controlling interests included
+    total_assets: float | None = None
 
 
 class _Year(_Figures, _FiscalYear):

@@ -42,12 +42,17 @@ _MILLION = 1e6
 MAX_QUERY_ROWS = 500
 MONEY_UNIT = "millions of ccy (shares in millions; EPS per share; margin in %)"
 
-# money and share counts the financials tool returns in millions; ratios and EPS stay as they are
-_IN_MILLIONS = (
+# the financials tool's figures of every fiscal year and of the latest (trailing) row
+_FIGURES = (
     "revenue", "op_income", "net_income", "cfo", "capex", "fcf", "dna", "ebitda", "cash", "debt",
     "shares_diluted",
 )  # fmt: skip
-_FINANCIAL_COLUMNS = ", ".join((*_IN_MILLIONS, "op_margin_pct"))
+# figures of the fiscal years only: the latest (trailing) row has none of them
+_YEAR_FIGURES = ("gross_profit", "interest_expense", "share_based_pay", "equity", "total_assets")
+# money and share counts the financials tool returns in millions; ratios and EPS stay as they are
+_IN_MILLIONS = (*_FIGURES, *_YEAR_FIGURES)
+_YEAR_COLUMNS = ", ".join((*_FIGURES, *_YEAR_FIGURES, "op_margin_pct"))
+_LATEST_COLUMNS = ", ".join((*_FIGURES, "op_margin_pct"))
 
 TABLES = {
     "companies": "one row per watchlist company (grp is the group)",
@@ -57,7 +62,8 @@ TABLES = {
     "fin_annual_long": "one row per company, fiscal year end and concept: the value chosen",
     "fin_annual": "one row per company and fiscal year, reporting currency, full units; "
     "ebitda adds back write_downs (impairments inside operating profit) and leaves out "
-    "one_off_gains (typed in financials/<slug>.yaml)",
+    "one_off_gains (typed in financials/<slug>.yaml); gross_profit is the filed line, else "
+    "revenue less the cost of revenue; equity includes non-controlling interests",
     "fin_ttm": "one row per company: trailing twelve months where interim figures allow "
     "(basis 'ttm'), otherwise the latest fiscal year (basis 'annual'); ttm_figures lists the "
     "figures that are trailing, the rest are the fiscal year's; ttm_source filed (10-Qs) or "
@@ -271,12 +277,12 @@ def valuation_of(store: Store, slugs: list[str] | None) -> list[Row]:
 def financials_of(store: Store, slug: str, years: int) -> Row:
     _check_slug(store, slug)
     annual = store.query(
-        f"SELECT fiscal_year, period_end, {_FINANCIAL_COLUMNS}, eps_diluted, source_url "  # noqa: S608
+        f"SELECT fiscal_year, period_end, {_YEAR_COLUMNS}, eps_diluted, source_url "  # noqa: S608
         "FROM fin_annual WHERE slug = ? ORDER BY period_end DESC LIMIT ?",
         [slug, years],
     )
     latest = store.query(
-        f"SELECT basis, period_end, ttm_source, ttm_figures, {_FINANCIAL_COLUMNS} "  # noqa: S608
+        f"SELECT basis, period_end, ttm_source, ttm_figures, {_LATEST_COLUMNS} "  # noqa: S608
         "FROM fin_ttm WHERE slug = ?",
         [slug],
     )
@@ -689,6 +695,10 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
 
         Also draws them: revenue bars with the operating margin, and net income against FCF,
         with a TTM bar. Use it to chart a company's revenue, margins or earnings.
+
+        Each year also gives gross_profit (the filed line, else revenue less the cost of
+        revenue), interest_expense, share_based_pay (the cash flow add-back), and equity
+        (non-controlling interests included) and total_assets at the year end.
 
         `latest` holds the trailing-twelve-month figures (or the latest year) used by
         `valuation`: `ttm_figures` lists the ones that are trailing (the others are the

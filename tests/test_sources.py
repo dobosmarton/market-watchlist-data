@@ -189,6 +189,14 @@ def test_manual_figures_become_scaled_facts(tmp_path: Path) -> None:
     assert {f.taxonomy for f in facts.values()} == {"manual"}
 
 
+def test_typed_equity_is_a_year_end_figure_and_gross_profit_the_years(tmp_path: Path) -> None:
+    text = f"{ACME_YEAR}    gross_profit: 800\n    equity: 1500\n"
+    facts = {f.tag: f for f in _manual(tmp_path, text).fetch(make_company())}
+    assert (facts["gross_profit"].period_start, facts["equity"].period_start) == (
+        date(2024, 1, 1), None,
+    )  # fmt: skip
+
+
 def test_manual_without_a_file_is_a_missing_identifier(tmp_path: Path) -> None:
     with pytest.raises(MissingIdentifierError, match=r"acme\.yaml"):
         ManualProvider(tmp_path).fetch(make_company())

@@ -547,6 +547,94 @@ def test_free_cash_flow_is_the_fiscal_years_unless_all_its_parts_are_trailing(
     assert one(loaded, "SELECT cfo, fcf FROM fin_ttm WHERE slug = 'acme'") == (6e8, fcf)
 
 
+# ---------------------------------------------------------------- quality and strength figures
+def acme_2024(store: Store, column: str) -> object:
+    """Return one of ACME's fiscal 2024 figures from fin_annual."""
+    (year,) = store.query("SELECT * FROM fin_annual WHERE slug = 'acme'")
+    return year[column]
+
+
+@pytest.mark.parametrize(
+    ("fact", "column", "value"),
+    [
+        (fiscal_2024(US, "GrossProfit", 8e8), "gross_profit", 8e8),
+        (fiscal_2024(IFRS, "FinanceCosts", 5e7), "interest_expense", 5e7),
+        (fiscal_2024(US, "ShareBasedCompensation", 3e7), "share_based_pay", 3e7),
+        (year_end_2024(US, "StockholdersEquity", 1.5e9), "equity", 1.5e9),
+        (year_end_2024(IFRS, "Assets", 4e9), "total_assets", 4e9),
+        (manual_fact("interest_expense", 6e7), "interest_expense", 6e7),
+        (manual_fact("equity", 1.6e9, flow=False), "equity", 1.6e9),
+    ],
+    ids=[
+        "gross profit", "finance costs", "share-based pay", "equity", "total assets",
+        "typed interest", "typed equity",
+    ],
+)  # fmt: skip
+def test_a_year_carries_the_figures_for_quality_and_strength(
+    loaded: Store, fact: Fact, column: str, value: float
+) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), fact])
+    assert acme_2024(loaded, column) == value
+
+
+COST_OF_REVENUE = fiscal_2024(US, "CostOfRevenue", 1.2e9)  # against revenue of 2bn
+COST_OF_GOODS = fiscal_2024(US, "CostOfGoodsAndServicesSold", 9e8)  # a part of it
+GROSS_PROFIT_LINE = fiscal_2024(US, "GrossProfit", 7.5e8)
+OWNERS_EQUITY = year_end_2024(US, "StockholdersEquity", 1.4e9)
+TOTAL_EQUITY = year_end_2024(
+    US, "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", 1.5e9
+)
+INTEREST_EXPENSE = fiscal_2024(US, "InterestExpense", 9e7)
+INTEREST_NONOPERATING = fiscal_2024(US, "InterestExpenseNonoperating", 6e7)
+
+
+@pytest.mark.parametrize(
+    ("facts", "gross_profit"),
+    [
+        ([COST_OF_REVENUE], 8e8),
+        ([COST_OF_REVENUE, COST_OF_GOODS], 8e8),
+        ([COST_OF_REVENUE, GROSS_PROFIT_LINE], 7.5e8),
+    ],
+    ids=["from the cost of revenue", "a part never stands for the total", "the filed line wins"],
+)
+def test_gross_profit_without_its_line_is_revenue_less_the_cost_of_revenue(
+    loaded: Store, facts: list[Fact], gross_profit: float
+) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), *facts])
+    assert acme_2024(loaded, "gross_profit") == gross_profit
+
+
+@pytest.mark.parametrize(
+    ("facts", "equity"),
+    [([OWNERS_EQUITY], 1.4e9), ([OWNERS_EQUITY, TOTAL_EQUITY], 1.5e9)],
+    ids=["the owners' alone", "non-controlling interests included where filed"],
+)
+def test_equity_is_the_total_with_non_controlling_interests(
+    loaded: Store, facts: list[Fact], equity: float
+) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), *facts])
+    assert acme_2024(loaded, "equity") == equity
+
+
+@pytest.mark.parametrize(
+    ("facts", "interest"),
+    [([INTEREST_EXPENSE], 9e7), ([INTEREST_EXPENSE, INTEREST_NONOPERATING], 6e7)],
+    ids=["the only line", "the non-operating line where split out"],
+)
+def test_interest_expense_is_the_non_operating_line_where_filed(
+    loaded: Store, facts: list[Fact], interest: float
+) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), *facts])
+    assert acme_2024(loaded, "interest_expense") == interest
+
+
+def test_a_date_that_gives_only_equity_has_no_balance_sheet_row(loaded: Store) -> None:
+    # a 10-Q's statement of equity shows the balance at the start of last year's quarter too
+    opening = quarterly_fact("StockholdersEquity", 1.3e9, start=None, end=date(2024, 6, 30))
+    loaded.replace_facts("acme", [*acme_facts(), opening])
+    assert loaded.query("SELECT * FROM balance_sheet WHERE period_end = '2024-06-30'") == []
+
+
 # ---------------------------------------------------------------- write-downs in EBITDA
 WRITE_DOWNS = {
     "an aggregate": ([(US, "AssetImpairmentCharges", 5e7)], 3.5e8),

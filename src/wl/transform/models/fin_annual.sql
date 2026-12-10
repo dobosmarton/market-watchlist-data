@@ -10,6 +10,7 @@ MODEL (
 -- net of reversals, else the largest of the aggregate and the sum of the asset classes; all
 -- from the filing that gives the year's operating income. It also leaves out one-off gains
 -- typed under `adjustments:` in financials/<slug>.yaml (one_off_gains), which no filing tags.
+-- Gross profit is the filed line, else revenue less the cost of revenue.
 WITH revenue_years AS (
     SELECT DISTINCT slug, period_end FROM marts.fin_annual_long WHERE concept = 'revenue'
 ),
@@ -37,7 +38,11 @@ wide AS (
         max(CASE WHEN l.concept = 'revenue' THEN l.value END) AS revenue,
         max(CASE WHEN l.concept = 'op_income' THEN l.value END) AS op_income,
         max(CASE WHEN l.concept = 'net_income' THEN l.value END) AS net_income,
+        max(CASE WHEN l.concept = 'gross_profit' THEN l.value END) AS gross_profit_reported,
+        max(CASE WHEN l.concept = 'cost_of_revenue' THEN l.value END) AS cost_of_revenue,
+        max(CASE WHEN l.concept = 'interest_expense' THEN l.value END) AS interest_expense,
         max(CASE WHEN l.concept = 'cfo' THEN l.value END) AS cfo,
+        max(CASE WHEN l.concept = 'share_based_pay' THEN l.value END) AS share_based_pay,
         max(CASE WHEN l.concept = 'capex' THEN l.value END) AS capex,
         max(CASE WHEN l.concept = 'dna' THEN l.value END) AS dna_reported,
         max(CASE WHEN l.concept = 'dep_ppe' THEN l.value END) AS dep_ppe,
@@ -51,6 +56,8 @@ wide AS (
         any_value(b.debt_noncurrent) AS debt_noncurrent,
         any_value(b.debt_current) AS debt_current,
         any_value(b.debt) AS balance_sheet_debt,
+        max(CASE WHEN l.concept = 'equity' THEN l.value END) AS equity,
+        max(CASE WHEN l.concept = 'total_assets' THEN l.value END) AS total_assets,
         max(CASE WHEN l.concept = 'shares_diluted' THEN l.value END) AS shares_reported,
         max(CASE WHEN l.concept = 'shares_basic' THEN l.value END) AS shares_basic,
         max(CASE WHEN l.concept = 'eps_diluted' THEN l.value END) AS eps_diluted,
@@ -117,8 +124,9 @@ adjusted AS (
     LEFT JOIN write_down_lines AS d USING (slug, period_end)
 )
 SELECT
-    w.* EXCLUDE (shares_reported, balance_sheet_debt),
+    w.* EXCLUDE (shares_reported, balance_sheet_debt, gross_profit_reported, cost_of_revenue),
     c.reporting_ccy AS ccy,
+    coalesce(w.gross_profit_reported, w.revenue - w.cost_of_revenue) AS gross_profit,
     -- most ESEF filers tag diluted EPS but not the share count behind it
     coalesce(w.shares_reported, w.net_income / nullif(w.eps_diluted, 0)) AS shares_diluted,
     w.balance_sheet_debt AS debt,
