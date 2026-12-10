@@ -18,7 +18,7 @@ from wl.models import Trade, TradeSide
 from wl.sources.base import MissingIdentifierError, ProviderError
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Collection, Iterable, Sequence
     from pathlib import Path
 
     from wl.config import Watchlist
@@ -122,6 +122,18 @@ def _check_listed(entries: Sequence[TradeEntry], listed: Collection[str]) -> Non
             raise ValueError(msg)
 
 
+def shares_held(entries: Iterable[TradeEntry]) -> dict[str, float]:
+    """Return the shares each company's trades leave (zero for one sold out)."""
+    held: dict[str, float] = {}
+    for entry in entries:
+        held[entry.slug] = held.get(entry.slug, 0.0) + _signed(entry)
+    return held
+
+
+def _signed(entry: TradeEntry) -> float:
+    return entry.shares if entry.side == "buy" else -entry.shares
+
+
 def _check_never_oversold(entries: Sequence[TradeEntry]) -> None:
     held: dict[str, float] = {}
     for entry in entries:
@@ -129,4 +141,4 @@ def _check_never_oversold(entries: Sequence[TradeEntry]) -> None:
         if entry.side == "sell" and entry.shares > before + SHARE_ROUNDING:
             msg = f"trade {entry.id} sells {entry.shares:g} {entry.slug} with {before:g} held"
             raise ValueError(msg)
-        held[entry.slug] = before + (entry.shares if entry.side == "buy" else -entry.shares)
+        held[entry.slug] = before + _signed(entry)

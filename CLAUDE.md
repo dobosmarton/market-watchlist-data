@@ -36,6 +36,10 @@
   day's rate), never stored. The file is written only by `wl.trades_file`, through
   `live.add_trades` (each trade at its place by date, all or none) and `live.remove_trade`.
   `signals` marks rows of held companies (`held`).
+- A broker's records reach the project only as the generic records of `wl.reconcile`
+  (instrument, trade, holding), passed in by Claude from the broker's own connector or an
+  export; `reconcile` compares and changes nothing, and `add_trades` files what the owner
+  agrees to. Nothing under `src/wl` names or calls a broker.
 - Multiples over time (`marts.valuation_history`, `marts.own_valuation`) use annual figures
   for the past and for today alike, so today's value differs from `valuation` (TTM where
   10-Qs exist). Yahoo's monthly closes are on today's share basis; `marts.share_basis` brings

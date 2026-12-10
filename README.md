@@ -144,6 +144,26 @@ Claude reads them through `positions` and `trades`. In `signals`, every row of a
 hold is marked `held` and comes first, and the `position` category adds what a holding has to
 decide on (see [signals](#ask-claude-about-your-watchlist)).
 
+#### Check against your broker
+
+If your broker has its own Claude connector (or you have an export of its records), ask Claude
+to check your trades and list against it. Claude reads the broker's records with the broker's
+tools and passes them to `reconcile`, which knows no broker and changes nothing:
+
+- **trades**: each with the broker's id, an instrument (ISIN, ticker, exchange MIC), date,
+  side, shares, price, fee and currency. It lists the trades `trades.yaml` lacks (ready to
+  file with `add_trades`, under the broker's id), those that differ, yours that the broker
+  does not show from its first trade day on, and trades in companies not on the watchlist or
+  in another currency than their listing (another exchange's line; never converted).
+- **holdings**: instrument and shares now. It lists every company whose shares differ from
+  what your trades add up to, which catches splits and transfers that trades do not show.
+- **watchlist**: the instruments in the broker's list, compared with yours both ways.
+
+An instrument is one of your companies by ISIN, or else by ticker (and exchange, if given). A
+broker's trade is one of yours by id, or else by company, side and a trade day at most one day
+apart, so trades you typed in earlier are recognised and never filed twice. Claude files the
+missing trades only once you say so.
+
 ### The decision score
 
 Each company gets a score from 0 to 100 (50 is neutral) that says whether to consider buying,
@@ -290,6 +310,7 @@ like "which companies have net cash and trade below 10× EV/EBITDA?".
 | `positions` | what you hold, from `trades.yaml`: shares, average cost, value and gain per position in its currency and in EUR, your view of it, and the total |
 | `trades` | your trades, oldest first, with the position and cost each leaves and what each sell realised |
 | `add_trade`, `add_trades`, `remove_trade` | record a buy or sell you report in `trades.yaml` (or several at once), or take one back |
+| `reconcile` | compare a broker's trades, holdings and watchlist (read through its own connector) with yours; changes nothing |
 | `financials` | one company's annual figures in millions of its reporting currency, plus the TTM figures `valuation` uses |
 | `prices` | daily closes and volumes for the last N days (a year by default) |
 | `gaps` | figures missing from each company's latest fiscal year, or a year out of date |

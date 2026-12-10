@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime  # date: a tool argument, needed at runtime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -20,11 +20,17 @@ from mcp.server.apps import Apps
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from wl import live
+from wl import live, trades_file
 from wl.config import Company, load_watchlist
 from wl.export import clean, valuation_rows
 from wl.http import make_client
 from wl.pipeline import Job, run_refresh
+from wl.reconcile import (
+    BrokerHolding,
+    BrokerTrade,
+    Instrument,
+    compare,
+)
 from wl.sources import gleif, sec
 from wl.sources.trades import NewTrade  # noqa: TC001  (the add_trade tool's argument)
 from wl.store import Store
@@ -33,7 +39,6 @@ from wl.watchlist_file import WatchlistEditError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from datetime import date
 
     from wl.settings import Settings
     from wl.store import Row
@@ -189,7 +194,8 @@ company's reasons; `industries` for the industry readings behind them; `track_re
 how accurate the scores have been.
 For what the owner holds and how it is doing, `positions`; `add_trade` records a buy or sell
 the owner reports (`add_trades` several), `remove_trade` takes one back. Record trades only
-when the owner says so.
+when the owner says so. To check the trades or the list against a broker's records,
+`reconcile`.
 `financials` gives one company's history in millions of its reporting currency. For anything
 else, call `describe` and then `query` with DuckDB SQL.
 To add a company, find its identifiers with `lookup_company`, then call `add_company`;
@@ -546,6 +552,33 @@ def thesis_of(store: Store, slug: str, today: date) -> Row:
         "reviews": [_cleaned(row) for row in reviews],
         "upcoming": [_cleaned(row) for row in upcoming],
     }
+
+
+def reconciliation(
+    settings: Settings,
+    trades: list[BrokerTrade] | None,
+    holdings: list[BrokerHolding] | None,
+    instruments: list[Instrument] | None,
+    since: date | None,
+) -> Row:
+    """Compare a broker's records with trades.yaml and watchlist.yaml as they stand."""
+    if not settings.watchlist_path.exists():
+        msg = f"{settings.watchlist_path} not found; start from watchlist.example.yaml"
+        raise ToolError(msg)
+    try:
+        ours = trades_file.read(settings.trades_path)
+    except TradesEditError as exc:
+        msg = f"{settings.trades_path} does not load: {exc}"
+        raise ToolError(msg) from exc
+    result = compare(
+        load_watchlist(settings.watchlist_path),
+        ours,
+        trades=trades,
+        holdings=holdings,
+        instruments=instruments,
+        since=since,
+    )
+    return result.model_dump(mode="json", exclude_none=True)
 
 
 def gap_list(store: Store) -> list[Row]:
@@ -971,6 +1004,33 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         slugs = sorted({trade.slug for trade in trades})
         positions = read(lambda store: {slug: position_row(store, slug) for slug in slugs})
         return {"trades": recorded.trade_ids, "report": recorded.report, "positions": positions}
+
+    @server.tool(annotations=_READ)
+    def reconcile(
+        trades: list[BrokerTrade] | None = None,
+        holdings: list[BrokerHolding] | None = None,
+        watchlist: list[Instrument] | None = None,
+        since: date | None = None,
+    ) -> dict[str, object]:
+        """Compare a broker's records with the owner's trades.yaml and watchlist; change nothing.
+
+        Pass whichever the broker gives, read through its own connector or an export:
+        `trades` (its buys and sells: id, instrument, date, side, shares, price and fee in
+        ccy), `holdings` (instrument and shares held now) and `watchlist` (the instruments in
+        its list). An instrument is matched by isin, else by ticker (and mic, if given).
+
+        trades returns: `missing` (ready for `add_trades`, with the broker's id), `differs`
+        (one trade on both sides with another date, side, shares, price, fee or currency),
+        `only_in_file` (ours from `since` on, which defaults to the broker's first trade day,
+        that the broker lacks), `unknown` (not on the watchlist) and `other_currency` (ours,
+        but traded in another currency than our listing; never converted). holdings returns
+        the companies whose shares differ from what the trades add up to (`with_missing`
+        counts the missing trades too). watchlist returns `not_on_watchlist` and
+        `not_in_list`. Show the owner the result; file `missing` with `add_trades` only once
+        the owner agrees, and never correct a difference without asking.
+        """
+        with lock:
+            return reconciliation(settings, trades, holdings, watchlist, since)
 
     @server.tool(annotations=_REMOVE)
     def remove_trade(id: str) -> dict[str, object]:  # noqa: A002
