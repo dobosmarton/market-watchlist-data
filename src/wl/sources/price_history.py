@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from wl.models import MarketClose, MonthlyClose, PriceHistory, Split
 from wl.sources.base import MissingIdentifierError, ProviderError
-from wl.sources.yahoo_figures import currency, number
+from wl.sources.yahoo_figures import currency, number, price
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -161,13 +161,13 @@ def _fetch_monthly(symbol: str, window: DateRange) -> Monthly:
 def _trading_days(frame: Any) -> list[TradingDay]:  # noqa: ANN401  (a pandas frame)
     """Read the frame's rows as trading days; a day without a close (NaN from Yahoo) is none."""
     rows = (
-        (stamp.date(), number(row.get("Close")), number(row.get("Adj Close")))
+        (stamp.date(), price(row.get("Close")), number(row.get("Adj Close")))
         for stamp, row in frame.iterrows()
     )
     return [
         TradingDay(day=day, close=close, adj_close=adj_close)
         for day, close, adj_close in rows
-        if close is not None and close > 0
+        if close is not None
     ]
 
 

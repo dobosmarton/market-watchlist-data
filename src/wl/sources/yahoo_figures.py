@@ -80,6 +80,12 @@ def number(value: object) -> float | None:
     return None if math.isnan(value) else float(value)
 
 
+def price(value: object) -> float | None:
+    """Read a price from Yahoo: a positive amount, or none (its NaN for a day without one)."""
+    amount = number(value)
+    return amount if amount is not None and amount > 0 else None
+
+
 def currency(fields: object, key: str) -> str | None:
     """Read a currency from one of yfinance's mappings (not always a dict), in its major unit."""
     if not isinstance(fields, Mapping):

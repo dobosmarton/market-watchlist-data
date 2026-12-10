@@ -1,22 +1,24 @@
 from __future__ import annotations
 
 import contextlib
+import math
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import httpx
+import pandas as pd
 import pytest
 import respx
 from hypothesis import given
 from hypothesis import strategies as st
 
 from wl.config import load_watchlist
-from wl.models import DateRange
+from wl.models import DateRange, PriceBar
 from wl.sources import esef, fx, gleif, sec
 from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.sources.manual import ManualProvider, WithManualYears
-from wl.sources.prices import EuronextProvider, TwelveDataProvider
+from wl.sources.prices import EuronextProvider, TwelveDataProvider, YahooProvider
 
 from .conftest import fixture_bytes, make_company, us_fact
 
@@ -340,6 +342,44 @@ def test_euronext_without_rows_is_an_error(client: httpx.Client, body: bytes, me
 def test_euronext_without_isin_is_a_missing_identifier(client: httpx.Client) -> None:
     with pytest.raises(MissingIdentifierError):
         EuronextProvider(client, OCTOBER).fetch(_euro_listed(isin=None))
+
+
+class _YahooTicker:
+    """Stands in for yfinance's Ticker: three sessions, one missing its open, one its close."""
+
+    def __init__(self, symbol: str) -> None:
+        self.symbol = symbol
+
+    def history(self, **_: object) -> pd.DataFrame:
+        index = pd.DatetimeIndex(["2026-10-28", "2026-10-29", "2026-10-30"], tz="Europe/Berlin")
+        return pd.DataFrame(
+            {
+                "Open": [10.0, math.nan, 11.0],
+                "High": [10.5, 10.8, 11.2],
+                "Low": [9.8, 10.1, 10.9],
+                "Close": [10.2, 10.6, math.nan],
+                "Volume": [1200, 1500, 900],
+            },
+            index=index,
+        )
+
+
+@pytest.fixture
+def yahoo_bars(monkeypatch: pytest.MonkeyPatch) -> list[PriceBar]:
+    import yfinance  # noqa: PLC0415
+
+    monkeypatch.setattr(yfinance, "Ticker", _YahooTicker)
+    return YahooProvider(OCTOBER).fetch(make_company(ccy="EUR", prices="yahoo"))
+
+
+def test_yahoo_drops_a_session_without_its_close(yahoo_bars: list[PriceBar]) -> None:
+    assert [(b.date, b.close) for b in yahoo_bars] == [
+        (date(2026, 10, 28), 10.2), (date(2026, 10, 29), 10.6),
+    ]  # fmt: skip
+
+
+def test_yahoo_keeps_a_missing_price_unknown_never_nan(yahoo_bars: list[PriceBar]) -> None:
+    assert [(b.open, b.volume) for b in yahoo_bars] == [(10.0, 1200.0), (None, 1500.0)]
 
 
 @respx.mock

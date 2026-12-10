@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 from wl.http import get_bytes
 from wl.models import PriceBar
 from wl.sources.base import MissingIdentifierError, ProviderError
+from wl.sources.yahoo_figures import number, price
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -203,13 +204,14 @@ class YahooProvider:
             PriceBar(
                 slug=company.slug,
                 date=stamp.date(),
-                open=float(row["Open"]),
-                high=float(row["High"]),
-                low=float(row["Low"]),
-                close=float(row["Close"]),
-                volume=float(row["Volume"]),
+                open=price(row.get("Open")),
+                high=price(row.get("High")),
+                low=price(row.get("Low")),
+                close=close,
+                volume=number(row.get("Volume")),
                 ccy=company.listing.ccy,
                 source=self.name,
             )
             for stamp, row in frame.iterrows()
+            if (close := price(row.get("Close"))) is not None
         ]

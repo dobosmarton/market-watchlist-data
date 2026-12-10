@@ -18,8 +18,10 @@ MODEL (
 --   hype        the market's mood around the industry: peak hype counts against
 -- Each company is scored on one ruleset (see ruleset_of), whose weights are in
 -- marts.score_weights; a part its ruleset does not list has no row. A part without its data
--- has no row either; marts.scores re-weights the rest. metric names the multiple behind the
--- history and peers parts; scale_version and ruleset are logged with each part.
+-- has no row either, nor one whose figure is not a finite number (a NaN would clamp to a full
+-- +2 or -2, since it sorts above every number); marts.scores re-weights the rest. metric names
+-- the multiple behind the history and peers parts; scale_version and ruleset are logged with
+-- each part.
 WITH limits AS (
     SELECT
         2.0 AS score_cap,           -- a part scores from -score_cap to +score_cap
@@ -136,7 +138,7 @@ history AS (
     JOIN marts.own_valuation AS h USING (slug, metric)
     JOIN labels AS n USING (metric)
     CROSS JOIN limits AS l
-    WHERE h.months >= l.min_history_months
+    WHERE h.months >= l.min_history_months AND isfinite(h.current)
 ),
 
 -- ---------------------------------------------------------------- peers
@@ -175,7 +177,7 @@ peers AS (
     FROM marts.peer_valuation AS v
     JOIN labels AS n USING (metric)
     CROSS JOIN limits AS l
-    WHERE v.basis IS NOT NULL AND v.value IS NOT NULL
+    WHERE v.basis IS NOT NULL AND isfinite(v.relative_pct)
 ),
 
 -- ---------------------------------------------------------------- the industry readings
@@ -216,7 +218,7 @@ funding AS (
             strftime(f.period_end, '%-d %b %Y')) AS reason
     FROM marts.funding AS f
     CROSS JOIN limits AS l
-    WHERE f.burns_cash AND f.runway_years IS NOT NULL
+    WHERE f.burns_cash AND isfinite(f.runway_years)
 ),
 
 -- ---------------------------------------------------------------- the ruleset

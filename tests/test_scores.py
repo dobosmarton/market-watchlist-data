@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import math
 from datetime import date
 from typing import TYPE_CHECKING, cast
 
 import pytest
 
 from wl.mcp_server import industries_of, score_of, scores_of, thesis_of
-from wl.models import Fact, IndustryBenchmark, ListingFigures, MonthlyClose, PriceHistory
+from wl.models import (
+    Fact,
+    IndustryBenchmark,
+    ListingFigures,
+    MonthlyClose,
+    PriceBar,
+    PriceHistory,
+)
 from wl.sources.trades import TradeEntry, to_trades
 
 from .conftest import (
@@ -195,6 +203,25 @@ def test_history_is_capped_at_two_points(loaded: Store) -> None:
     with_history(loaded, *[200.0] * 40)  # always far dearer than today
 
     assert parts(loaded)["history"] == 2.0
+
+
+def test_a_latest_close_that_is_not_a_number_scores_no_valuation_part(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_notes(loaded)
+    with_industry(loaded, tmp_path, peers=reported_peers(60.0, 50.0, 40.0))
+    with_peers(loaded, 5.0, 5.0, 5.0)
+    with_history(loaded, *[30.0 + n for n in range(36)])
+    assert {"history", "peers"} <= set(parts(loaded))
+
+    # a NaN close makes today's multiples NaN, which sorts above every number: clamped, it
+    # would read as a full -2 for the history part and +2 for the peers part
+    loaded.upsert_prices([PriceBar(
+        slug="acme", date=date(2026, 10, 28), open=None, high=None, low=None, close=math.nan,
+        volume=None, ccy="USD", source="yahoo",
+    )])  # fmt: skip
+
+    assert {"history", "peers"}.isdisjoint(parts(loaded))
 
 
 # ---------------------------------------------------------------- its peers
