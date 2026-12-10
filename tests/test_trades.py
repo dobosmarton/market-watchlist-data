@@ -335,23 +335,69 @@ def test_trades_tool_lists_the_ledger(loaded: Store, watchlist: Watchlist) -> No
 
 
 # ---------------------------------------------------------------- editing the file
-def test_append_creates_the_file_and_keeps_what_is_there(tmp_path: Path) -> None:
+def test_add_creates_the_file_and_keeps_what_is_there(tmp_path: Path) -> None:
     path = tmp_path / "trades.yaml"
     (first, second) = entries(
         entry("OR-1", "2026-10-26", "buy", 2, 41.4, fee=0.1),
         entry("OR-2", "2026-10-27", "sell", 0.5, 50, note="Trimmed: a test"),
     )
-    assert trades_file.append(path, first) is None
+    assert trades_file.add(path, [first]) is None
     assert path.read_text().endswith(
         "trades:\n  - id: OR-1\n    slug: acme\n    date: '2026-10-26'\n    side: buy\n"
         "    shares: 2.0\n    price: 41.4\n    fee: 0.1\n"
     )
     path.write_text(path.read_text() + "  # a comment of ours\n")
-    before = trades_file.append(path, second)
+    before = trades_file.add(path, [second])
     assert before is not None
     assert "# a comment of ours" in path.read_text()
     assert trades_file.read(path) == (first, second)
     assert path.with_name("trades.yaml.bak").read_text() == before
+
+
+def ids_in(path: Path) -> list[str]:
+    return [trade.id for trade in trades_file.read(path)]
+
+
+def test_a_backdated_trade_is_filed_at_its_place(tmp_path: Path) -> None:
+    path = tmp_path / "trades.yaml"
+    path.write_text(EXAMPLE.read_text())  # OR-EXAMPLE1 on 26 Oct, OR-EXAMPLE2 on 27 Oct
+    (between,) = entries(entry("OR-3", "2026-10-26", "buy", 1, 44))
+    trades_file.add(path, [between])
+    assert ids_in(path) == ["OR-EXAMPLE1", "OR-3", "OR-EXAMPLE2"]
+    text = path.read_text()
+    # it goes after the trade before it, ahead of the blank line that leads to the next one
+    assert "Q3 review   # optional\n  - id: OR-3\n" in text
+    assert "    price: 44.0\n\n  - id: OR-EXAMPLE2" in text
+    assert "# optional: the rate you actually got" in text
+
+
+def test_trades_of_one_day_keep_the_order_given(tmp_path: Path) -> None:
+    path = tmp_path / "trades.yaml"
+    path.write_text(EXAMPLE.read_text())
+    late, early, same_day, again = entries(
+        entry("OR-4", "2026-10-28", "buy", 1, 50),
+        entry("OR-5", "2026-10-26", "buy", 1, 44),
+        entry("OR-6", "2026-10-27", "buy", 1, 49),
+        entry("OR-7", "2026-10-26", "buy", 1, 45),
+    )
+    trades_file.add(path, [late, early, same_day, again])
+    assert ids_in(path) == ["OR-EXAMPLE1", "OR-5", "OR-7", "OR-EXAMPLE2", "OR-6", "OR-4"]
+    assert trades_file.merge(trades_file.read(EXAMPLE), [late, early, same_day, again]) == (
+        trades_file.read(path)
+    )
+
+
+def test_a_trade_older_than_all_goes_first_and_keeps_the_files_comments(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "trades.yaml"
+    path.write_text(EXAMPLE.read_text())
+    (oldest,) = entries(entry("OR-0", "2026-10-01", "buy", 1, 40))
+    trades_file.add(path, [oldest])
+    assert ids_in(path) == ["OR-0", "OR-EXAMPLE1", "OR-EXAMPLE2"]
+    text = path.read_text()
+    assert text.startswith(EXAMPLE.read_text().split("trades:\n")[0] + "trades:\n  - id: OR-0\n")
+    assert text.count("#") == EXAMPLE.read_text().count("#")
 
 
 def test_remove_takes_one_trade_out_and_restore_puts_it_back(tmp_path: Path) -> None:
@@ -375,7 +421,7 @@ def test_edits_that_cannot_work_are_refused(tmp_path: Path) -> None:
         trades_file.remove(path, "OR-9")
     (again,) = entries(entry("OR-EXAMPLE1", "2026-10-28", "buy", 1, 1))
     with pytest.raises(trades_file.TradesEditError, match="duplicate trade ids"):
-        trades_file.append(path, again)
+        trades_file.add(path, [again])
     path.write_text(
         "trades: [{id: a, slug: acme, date: 2026-10-26, side: buy, shares: 1, price: 1}]"
     )
@@ -427,7 +473,7 @@ def test_add_trade_writes_the_file_and_shows_the_position(listed: Settings) -> N
     [
         ({"slug": "other-co"}, "not on the watchlist"),
         ({"side": "sell", "shares": 3}, "sells 3 acme with 2 held"),
-        ({"date": "2026-11-01"}, "before the last trade listed"),
+        ({"side": "sell", "shares": 1, "date": "2026-11-01"}, "sells 1 acme with 0 held"),
         ({"id": "OR-1"}, "a trade with id 'OR-1' is already listed"),
     ],
 )
@@ -438,6 +484,57 @@ def test_a_trade_that_does_not_fit_leaves_the_file_alone(
     before = listed.trades_path.read_text()
     with pytest.raises(live.ChangeRefusedError, match=error):
         live.add_trade(listed, bought(**trade), TODAY)
+    assert listed.trades_path.read_text() == before
+
+
+def test_a_backdated_trade_is_filed_and_counted(listed: Settings) -> None:
+    live.add_trade(listed, bought(id="OR-2", date="2026-11-10"), TODAY)
+    live.add_trade(listed, bought(id="OR-1", date="2026-11-01", shares=1), TODAY)
+    assert ids_in(listed.trades_path) == ["OR-1", "OR-2"]
+    assert held_shares(listed) == [("acme", 3.0)]
+
+
+def test_several_trades_are_filed_all_or_none(listed: Settings) -> None:
+    live.add_trade(listed, bought(id="OR-1", date="2026-11-10"), TODAY)
+    before = listed.trades_path.read_text()
+    batch = [bought(id="OR-2", date="2026-11-12"), bought(id="OR-3", slug="other-co")]
+    with pytest.raises(live.ChangeRefusedError, match="not on the watchlist"):
+        live.add_trades(listed, batch, TODAY)
+    assert listed.trades_path.read_text() == before
+    twice = [bought(id="OR-2"), bought(id="OR-2", shares=1)]
+    with pytest.raises(live.ChangeRefusedError, match="'OR-2' is already listed"):
+        live.add_trades(listed, twice, TODAY)
+    with pytest.raises(live.ChangeRefusedError, match="no trades given"):
+        live.add_trades(listed, [], TODAY)
+    assert listed.trades_path.read_text() == before
+
+
+def test_several_trades_reload_the_file_once(
+    listed: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loads: list[Path] = []
+
+    def counted(path: Path, watchlist: Watchlist) -> list[Trade]:
+        loads.append(path)
+        return load_trades(path, watchlist)
+
+    monkeypatch.setattr(pipeline.trades_source, "load_trades", counted)
+    batch = [bought(date="2026-11-02"), bought(date="2026-11-01", shares=1), bought(shares=3)]
+    recorded = live.add_trades(listed, batch, TODAY)
+    assert recorded.trade_ids == ["acme-20261102-1", "acme-20261101-1", "acme-20261118-1"]
+    assert recorded.report == ["trades: 3 rows, 1 ok"]
+    assert ids_in(listed.trades_path) == ["acme-20261101-1", "acme-20261102-1", "acme-20261118-1"]
+    assert len(loads) == 1
+    assert held_shares(listed) == [("acme", 6.0)]
+
+
+def test_a_backdated_sell_that_oversells_later_is_refused(listed: Settings) -> None:
+    live.add_trade(listed, bought(id="OR-1", date="2026-11-01"), TODAY)
+    live.add_trade(listed, NewTrade(slug="acme", side="sell", shares=2, price=50, id="OR-2"), TODAY)
+    before = listed.trades_path.read_text()
+    early_sell = NewTrade(slug="acme", side="sell", shares=1, price=48, date=date(2026, 11, 5))
+    with pytest.raises(live.ChangeRefusedError, match="trade OR-2 sells 2 acme with 1 held"):
+        live.add_trade(listed, early_sell, TODAY)
     assert listed.trades_path.read_text() == before
 
 
@@ -503,3 +600,21 @@ def test_the_trade_tools_record_and_take_back_a_trade(listed: Settings) -> None:
     removed = call(listed, "remove_trade", {"id": "OR-1"}).structured_content
     assert removed == {"removed": "OR-1", "report": ["trades: 0 rows, 0 ok"]}
     assert "no trade with id 'OR-1'" in str(call(listed, "remove_trade", {"id": "OR-1"}).content)
+
+
+def test_the_add_trades_tool_returns_each_position(listed: Settings) -> None:
+    trades = [
+        {"slug": "acme", "side": "buy", "shares": 2, "price": 41.4, "id": "OR-1",
+         "date": "2026-10-27"},
+        {"slug": "euro-co", "side": "buy", "shares": 1, "price": 10, "id": "OR-2",
+         "date": "2026-10-26"},
+    ]  # fmt: skip
+    added = call(listed, "add_trades", {"trades": trades}).structured_content
+    assert added is not None
+    assert (added["trades"], added["report"]) == (["OR-1", "OR-2"], ["trades: 2 rows, 2 ok"])
+    positions = cast("dict[str, Row]", added["positions"])
+    assert sorted(positions) == ["acme", "euro-co"]
+    assert positions["acme"]["shares"] == 2.0
+    assert ids_in(listed.trades_path) == ["OR-2", "OR-1"]
+    refused = call(listed, "add_trades", {"trades": [{**trades[0], "id": "OR-3", "shares": -1}]})
+    assert refused.is_error

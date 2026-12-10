@@ -127,9 +127,10 @@ cp trades.example.yaml trades.yaml
 ```
 
 `wl refresh trades` loads the file (no network), and you can tell Claude "I bought 2 ACME at
-41.40": its `add_trade` tool appends the trade, and `remove_trade` takes one back. A trade has
-to be for a company on the watchlist, in the currency its listing trades in, and a sell cannot
-exceed what the earlier trades left.
+41.40": its `add_trade` tool files the trade at its place by date (`add_trades` files several
+at once, all or none), and `remove_trade` takes one back. A trade has to be for a company on
+the watchlist, in the currency its listing trades in, and a sell cannot exceed what the
+earlier trades left.
 
 - The **cost** of a position is its average cost with fees included. A sell takes out its
   share of that cost and realises its proceeds, after the fee, minus that share. When a
@@ -288,7 +289,7 @@ like "which companies have net cash and trade below 10× EV/EBITDA?".
 | `track_record` | how accurate the scores have been: verdicts and parts against peers and a world index, and the own-history backtest |
 | `positions` | what you hold, from `trades.yaml`: shares, average cost, value and gain per position in its currency and in EUR, your view of it, and the total |
 | `trades` | your trades, oldest first, with the position and cost each leaves and what each sell realised |
-| `add_trade`, `remove_trade` | record a buy or sell you report in `trades.yaml`, or take one back |
+| `add_trade`, `add_trades`, `remove_trade` | record a buy or sell you report in `trades.yaml` (or several at once), or take one back |
 | `financials` | one company's annual figures in millions of its reporting currency, plus the TTM figures `valuation` uses |
 | `prices` | daily closes and volumes for the last N days (a year by default) |
 | `gaps` | figures missing from each company's latest fiscal year, or a year out of date |
@@ -467,7 +468,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | Industry averages | Aswath Damodaran, NYU Stern: regional industry tables (`benchmarks` extra) | about 95 industries in 8 regions, yearly | none; credit requested |
 | Industries | `industries/<key>.yaml`, written by you | the industries you define | none |
 | Research notes | `research/<slug>.yaml`, written by you | any company you keep notes on | none |
-| Trades | `trades.yaml`, written by you or by Claude's `add_trade` | companies on the watchlist | none |
+| Trades | `trades.yaml`, written by you or by Claude's `add_trade` and `add_trades` | companies on the watchlist | none |
 | Euronext prices | live.euronext.com price history download | Amsterdam, Brussels, Dublin, Lisbon, Milan, Oslo, Paris (needs the ISIN) | none |
 | Manual financials | `financials/<slug>.yaml`, typed in from the annual report (and, optionally, interim periods) | any company, alone or for years and interim periods its filings lack | none |
 | LEI lookup | GLEIF | all | none |

@@ -188,7 +188,8 @@ For which companies to consider buying, holding or selling, `scores`, and `score
 company's reasons; `industries` for the industry readings behind them; `track_record` for
 how accurate the scores have been.
 For what the owner holds and how it is doing, `positions`; `add_trade` records a buy or sell
-the owner reports, `remove_trade` takes one back. Record trades only when the owner says so.
+the owner reports (`add_trades` several), `remove_trade` takes one back. Record trades only
+when the owner says so.
 `financials` gives one company's history in millions of its reporting currency. For anything
 else, call `describe` and then `query` with DuckDB SQL.
 To add a company, find its identifiers with `lookup_company`, then call `add_company`;
@@ -943,17 +944,33 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         """Record a buy or sell the owner made, in trades.yaml, and return the position.
 
         Only call it when the owner reports a trade. price is per share in the listing's
-        currency and fee in the same currency; date defaults to today; id is the broker's order
-        id if the owner gives one (one is made up otherwise); eur_rate is the rate the owner
-        actually got (units of the trade currency per EUR), else the ECB rate of the day
-        applies. Refused for a company that is not on the watchlist, a sell of more shares than
-        held, or a date before the last trade in the file. trades.yaml.bak keeps the previous
-        file. Returns the trade's id and the company's position after it (null once sold out).
+        currency and fee in the same currency; date defaults to today, and an earlier date is
+        filed at its place; id is the broker's order id if the owner gives one (one is made up
+        otherwise); eur_rate is the rate the owner actually got (units of the trade currency
+        per EUR), else the ECB rate of the day applies. Refused for a company that is not on
+        the watchlist, an id already listed, or a sell of more shares than held at that point.
+        trades.yaml.bak keeps the previous file. Returns the trade's id and the company's
+        position after it (null once sold out). For several trades at once, `add_trades`.
         """
         today = datetime.now(UTC).date()
         recorded = change(lambda: live.add_trade(settings, trade, today))
         position = read(lambda store: position_row(store, trade.slug))
         return {"trade": recorded.trade_id, "report": recorded.report, "position": position}
+
+    @server.tool(annotations=_EDIT)
+    def add_trades(trades: list[NewTrade]) -> dict[str, object]:
+        """Record several trades at once, each at its place by date: all of them or none.
+
+        For filing what `reconcile` lists as missing, once the owner agrees, or a batch the
+        owner reports. Fields and refusals are those of `add_trade`; trades of one day keep
+        the order given. Returns the ids in the order given and the position of each company
+        touched (null once sold out).
+        """
+        today = datetime.now(UTC).date()
+        recorded = change(lambda: live.add_trades(settings, trades, today))
+        slugs = sorted({trade.slug for trade in trades})
+        positions = read(lambda store: {slug: position_row(store, slug) for slug in slugs})
+        return {"trades": recorded.trade_ids, "report": recorded.report, "positions": positions}
 
     @server.tool(annotations=_REMOVE)
     def remove_trade(id: str) -> dict[str, object]:  # noqa: A002

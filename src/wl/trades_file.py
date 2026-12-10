@@ -1,4 +1,4 @@
-"""Edit ``trades.yaml`` in place: append one trade, or take one out by its id.
+"""Edit ``trades.yaml`` in place: file trades at their place by date, or take one out by id.
 
 Like the watchlist, the file is edited as text so comments and layout survive, and every
 edit is checked by loading the new text and comparing it with the intended list before
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import textwrap
+from bisect import bisect_right
 from typing import TYPE_CHECKING
 
 import yaml
@@ -36,8 +37,24 @@ def read(path: Path) -> tuple[TradeEntry, ...]:
     return _load(path.read_text(encoding="utf-8")) if path.exists() else ()
 
 
-def append(path: Path, entry: TradeEntry) -> str | None:
-    """Add a trade at the end of the file, creating the file; return the old text (or None)."""
+def merge(listed: Sequence[TradeEntry], new: Sequence[TradeEntry]) -> tuple[TradeEntry, ...]:
+    """Place each new trade after the last trade dated on or before it, in the order given.
+
+    So trades of one day keep the order they were listed or given in, and the list stays
+    oldest first.
+    """
+    merged = list(listed)
+    for entry in new:
+        merged.insert(_place(merged, entry), entry)
+    return tuple(merged)
+
+
+def add(path: Path, new: Sequence[TradeEntry]) -> str | None:
+    """File trades at their place by date, creating the file; return the old text (or None).
+
+    A trade later than every listed one goes at the end of the file; any other goes after
+    the trade before it, ahead of the comments and blank lines that lead to the next one.
+    """
     old = path.read_text(encoding="utf-8") if path.exists() else None
     text = _HEADER if old is None else old
     if not text.endswith("\n"):
@@ -45,8 +62,27 @@ def append(path: Path, entry: TradeEntry) -> str | None:
     listed = _load(text)
     if yaml.safe_load(text) is None:  # comments only: the list itself is still to start
         text += "trades:\n"
-    _write(path, old, text + render(entry), (*listed, entry))
+    current = list(listed)
+    for entry in new:
+        at = _place(current, entry)
+        if at == len(current):
+            text += render(entry)
+        else:
+            lines = text.splitlines(keepends=True)
+            line = (
+                _start_of(lines, current[0].id)
+                if at == 0
+                else _end_of(lines, _start_of(lines, current[at - 1].id))
+            )
+            lines.insert(line, render(entry))
+            text = "".join(lines)
+        current.insert(at, entry)
+    _write(path, old, text, current)
     return old
+
+
+def _place(listed: Sequence[TradeEntry], entry: TradeEntry) -> int:
+    return bisect_right(listed, entry.date, key=lambda listed_entry: listed_entry.date)
 
 
 def remove(path: Path, trade_id: str) -> str:

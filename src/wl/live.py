@@ -4,8 +4,9 @@ Adding or updating a company edits ``watchlist.yaml``, fetches that company's pr
 financials, rebuilds the marts and rewrites the dashboard exports. If its prices cannot be
 fetched the change is undone, so the list never gains an entry that shows nothing.
 
-Adding or removing a trade edits ``trades.yaml`` and reloads it. A trade that does not fit
-(an unknown company, a sell of more than is held) is refused before the file is touched.
+Adding or removing trades edits ``trades.yaml`` and reloads it. A trade goes in at its place
+by date. A trade that does not fit (an unknown company, a sell of more than is held) is
+refused before the file is touched.
 """
 
 from __future__ import annotations
@@ -46,6 +47,12 @@ class TradeRecorded:
     report: list[str]  # the refresh report lines for the trades
 
 
+@dataclass(frozen=True, slots=True)
+class TradesRecorded:
+    trade_ids: list[str]  # the ids they were filed under, in the order given
+    report: list[str]  # the refresh report lines for the trades
+
+
 def add_company(settings: Settings, company: Company, *, force: bool = False) -> Change:
     """Put a new company on the watchlist and fetch its data; ``force`` keeps it without prices."""
     return _apply(settings, company, watchlist_file.add, force=force, undo=_forget)
@@ -64,18 +71,36 @@ def remove_company(settings: Settings, slug: str) -> None:
 
 
 def add_trade(settings: Settings, trade: NewTrade, today: date) -> TradeRecorded:
-    """Append a reported trade (dated today unless it says otherwise) and reload the trades."""
+    """File a reported trade (dated today unless it says otherwise) and reload the trades."""
+    recorded = add_trades(settings, [trade], today)
+    return TradeRecorded(trade_id=recorded.trade_ids[0], report=recorded.report)
+
+
+def add_trades(settings: Settings, trades: Sequence[NewTrade], today: date) -> TradesRecorded:
+    """File several trades, each at its place by date, all or none, and reload the trades once.
+
+    The whole list they make is checked before the file is touched, so a backdated sell that
+    leaves a later sell short is refused with the rest.
+    """
+    if not trades:
+        msg = "no trades given"
+        raise ChangeRefusedError(msg)
     watchlist = load_watchlist(_existing(settings.watchlist_path))
     path = settings.trades_path
     try:
         listed = trades_file.read(path)
-        entry = _filed(trade, listed, today)
-        to_trades([*listed, entry], watchlist)
+        taken = {entry.id for entry in listed}
+        new: list[TradeEntry] = []
+        for trade in trades:
+            entry = _filed(trade, taken, today)
+            taken.add(entry.id)
+            new.append(entry)
+        to_trades(trades_file.merge(listed, new), watchlist)
     except ValueError as exc:
         raise ChangeRefusedError(str(exc)) from exc
-    previous = trades_file.append(path, entry)
+    previous = trades_file.add(path, new)
     report = _reload_trades(settings, lambda: trades_file.restore(path, previous))
-    return TradeRecorded(trade_id=entry.id, report=report)
+    return TradesRecorded(trade_ids=[entry.id for entry in new], report=report)
 
 
 def remove_trade(settings: Settings, trade_id: str) -> list[str]:
@@ -91,16 +116,9 @@ def remove_trade(settings: Settings, trade_id: str) -> list[str]:
     return _reload_trades(settings, lambda: trades_file.restore(path, previous))
 
 
-def _filed(trade: NewTrade, listed: Sequence[TradeEntry], today: date) -> TradeEntry:
-    """Give a reported trade the date and id it is filed under, after the trades listed."""
+def _filed(trade: NewTrade, taken: set[str], today: date) -> TradeEntry:
+    """Give a reported trade the date and id it is filed under."""
     day = trade.date or today
-    if listed and day < listed[-1].date:
-        msg = (
-            f"the trade is dated {day}, before the last trade listed ({listed[-1].date}); "
-            "trades are listed oldest first, so add it to the file by hand at the right place"
-        )
-        raise ValueError(msg)
-    taken = {entry.id for entry in listed}
     if trade.id in taken:
         msg = f"a trade with id {trade.id!r} is already listed"
         raise ValueError(msg)

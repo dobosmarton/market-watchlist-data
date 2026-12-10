@@ -1,5 +1,6 @@
 # Your own share trades, oldest first. Copy this file to trades.yaml (gitignored) and list
-# every buy and sell; `wl refresh trades` loads it, and Claude's `add_trade` appends to it.
+# every buy and sell; `wl refresh trades` loads it, and Claude's `add_trade` files a trade in
+# it at its place by date.
 # Positions are never typed in: they are what the trades add up to. The cost of a position is
 # its average cost with fees included, and a sell takes its share of that cost out.
 trades:
