@@ -354,6 +354,14 @@ def test_add_creates_the_file_and_keeps_what_is_there(tmp_path: Path) -> None:
     assert path.with_name("trades.yaml.bak").read_text() == before
 
 
+def test_a_file_of_comments_only_gets_the_list_opened(tmp_path: Path) -> None:
+    path = tmp_path / "trades.yaml"
+    path.write_text("# our trades")
+    (first,) = entries(entry("OR-1", "2026-10-26", "buy", 2, 41.4))
+    trades_file.add(path, [first])
+    assert path.read_text().startswith("# our trades\ntrades:\n  - id: OR-1\n")
+
+
 def ids_in(path: Path) -> list[str]:
     return [trade.id for trade in trades_file.read(path)]
 
@@ -458,13 +466,13 @@ def bought(**changes: object) -> NewTrade:
 
 
 def test_add_trade_writes_the_file_and_shows_the_position(listed: Settings) -> None:
-    recorded = live.add_trade(listed, bought(id="OR-1", fee=0.1), TODAY)
-    assert recorded == live.TradeRecorded(trade_id="OR-1", report=["trades: 1 rows, 1 ok"])
+    filed = live.add_trade(listed, bought(id="OR-1", fee=0.1), TODAY)
+    assert filed == live.TradesFiled(trade_ids=("OR-1",), report=["trades: 1 rows, 1 ok"])
     assert held_shares(listed) == [("acme", 2.0)]
     (trade,) = trades_file.read(listed.trades_path)
     assert (trade.date, trade.fee) == (TODAY, 0.1)
-    assert live.add_trade(listed, bought(shares=1), TODAY).trade_id == "acme-20261118-1"
-    assert live.add_trade(listed, bought(shares=1), TODAY).trade_id == "acme-20261118-2"
+    assert live.add_trade(listed, bought(shares=1), TODAY).trade_ids == ("acme-20261118-1",)
+    assert live.add_trade(listed, bought(shares=1), TODAY).trade_ids == ("acme-20261118-2",)
     assert held_shares(listed) == [("acme", 4.0)]
 
 
@@ -520,9 +528,9 @@ def test_several_trades_reload_the_file_once(
 
     monkeypatch.setattr(pipeline.trades_source, "load_trades", counted)
     batch = [bought(date="2026-11-02"), bought(date="2026-11-01", shares=1), bought(shares=3)]
-    recorded = live.add_trades(listed, batch, TODAY)
-    assert recorded.trade_ids == ["acme-20261102-1", "acme-20261101-1", "acme-20261118-1"]
-    assert recorded.report == ["trades: 3 rows, 1 ok"]
+    filed = live.add_trades(listed, batch, TODAY)
+    assert filed.trade_ids == ("acme-20261102-1", "acme-20261101-1", "acme-20261118-1")
+    assert filed.report == ["trades: 3 rows, 1 ok"]
     assert ids_in(listed.trades_path) == ["acme-20261101-1", "acme-20261102-1", "acme-20261118-1"]
     assert len(loads) == 1
     assert held_shares(listed) == [("acme", 6.0)]

@@ -56,33 +56,45 @@ def add(path: Path, new: Sequence[TradeEntry]) -> str | None:
     the trade before it, ahead of the comments and blank lines that lead to the next one.
     """
     old = path.read_text(encoding="utf-8") if path.exists() else None
-    text = _HEADER if old is None else old
-    if not text.endswith("\n"):
-        text += "\n"
-    listed = _load(text)
-    if yaml.safe_load(text) is None:  # comments only: the list itself is still to start
-        text += "trades:\n"
-    current = list(listed)
+    text = _list_started(_HEADER if old is None else old)
+    listed = list(_load(text))
     for entry in new:
-        at = _place(current, entry)
-        if at == len(current):
-            text += render(entry)
-        else:
-            lines = text.splitlines(keepends=True)
-            line = (
-                _start_of(lines, current[0].id)
-                if at == 0
-                else _end_of(lines, _start_of(lines, current[at - 1].id))
-            )
-            lines.insert(line, render(entry))
-            text = "".join(lines)
-        current.insert(at, entry)
-    _write(path, old, text, current)
+        at = _place(listed, entry)
+        text = _insert(text, listed, at, render(entry))
+        listed.insert(at, entry)
+    _write(path, old, text, listed)
     return old
 
 
+def _list_started(text: str) -> str:
+    """End the text with a newline and, in a file of comments only, open the list."""
+    if not text.endswith("\n"):
+        text += "\n"
+    if yaml.safe_load(text) is None:
+        text += "trades:\n"
+    return text
+
+
 def _place(listed: Sequence[TradeEntry], entry: TradeEntry) -> int:
+    """Index after the last trade dated on or before the entry's day."""
     return bisect_right(listed, entry.date, key=lambda listed_entry: listed_entry.date)
+
+
+def _insert(text: str, listed: Sequence[TradeEntry], at: int, item: str) -> str:
+    """Put a rendered trade in the text so that it becomes trade number ``at`` of the list.
+
+    After the last trade it is simply appended, which works whatever the file's layout.
+    Elsewhere it goes right after the trade before it, or before the first trade.
+    """
+    if at == len(listed):
+        return text + item
+    lines = text.splitlines(keepends=True)
+    if at == 0:
+        line = _start_of(lines, listed[0].id)
+    else:
+        line = _end_of(lines, _start_of(lines, listed[at - 1].id))
+    lines.insert(line, item)
+    return "".join(lines)
 
 
 def remove(path: Path, trade_id: str) -> str:

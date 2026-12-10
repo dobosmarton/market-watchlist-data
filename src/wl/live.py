@@ -42,14 +42,8 @@ class Change:
 
 
 @dataclass(frozen=True, slots=True)
-class TradeRecorded:
-    trade_id: str  # the id it was filed under: the one given, or one made up
-    report: list[str]  # the refresh report lines for the trades
-
-
-@dataclass(frozen=True, slots=True)
-class TradesRecorded:
-    trade_ids: list[str]  # the ids they were filed under, in the order given
+class TradesFiled:
+    trade_ids: tuple[str, ...]  # the ids filed under, in the order given: given or made up
     report: list[str]  # the refresh report lines for the trades
 
 
@@ -70,13 +64,12 @@ def remove_company(settings: Settings, slug: str) -> None:
     _export(settings)
 
 
-def add_trade(settings: Settings, trade: NewTrade, today: date) -> TradeRecorded:
+def add_trade(settings: Settings, trade: NewTrade, today: date) -> TradesFiled:
     """File a reported trade (dated today unless it says otherwise) and reload the trades."""
-    recorded = add_trades(settings, [trade], today)
-    return TradeRecorded(trade_id=recorded.trade_ids[0], report=recorded.report)
+    return add_trades(settings, [trade], today)
 
 
-def add_trades(settings: Settings, trades: Sequence[NewTrade], today: date) -> TradesRecorded:
+def add_trades(settings: Settings, trades: Sequence[NewTrade], today: date) -> TradesFiled:
     """File several trades, each at its place by date, all or none, and reload the trades once.
 
     The whole list they make is checked before the file is touched, so a backdated sell that
@@ -100,7 +93,7 @@ def add_trades(settings: Settings, trades: Sequence[NewTrade], today: date) -> T
         raise ChangeRefusedError(str(exc)) from exc
     previous = trades_file.add(path, new)
     report = _reload_trades(settings, lambda: trades_file.restore(path, previous))
-    return TradesRecorded(trade_ids=[entry.id for entry in new], report=report)
+    return TradesFiled(trade_ids=tuple(entry.id for entry in new), report=report)
 
 
 def remove_trade(settings: Settings, trade_id: str) -> list[str]:

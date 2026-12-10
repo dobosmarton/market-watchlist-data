@@ -59,6 +59,7 @@ def make_company(  # noqa: PLR0913
     lei: str | None = None,
     isin: str | None = None,
     mic: str = "XNYS",
+    ticker: str | None = None,
 ) -> Company:
     return Company.model_validate(
         {
@@ -68,7 +69,7 @@ def make_company(  # noqa: PLR0913
             "cik": cik,
             "lei": lei,
             "isin": isin,
-            "listing": Listing(mic=mic, ticker=slug.upper(), ccy=ccy, yahoo=slug.upper()),
+            "listing": Listing(mic=mic, ticker=ticker or slug.upper(), ccy=ccy, yahoo=slug.upper()),
             "reporting_ccy": reporting_ccy,
             "sources": Sources.model_validate({"prices": prices, "financials": financials}),
         }

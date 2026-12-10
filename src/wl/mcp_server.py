@@ -21,16 +21,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from wl import live, trades_file
-from wl.config import Company, load_watchlist
+from wl.config import Company, Watchlist, load_watchlist
 from wl.export import clean, valuation_rows
 from wl.http import make_client
 from wl.pipeline import Job, run_refresh
-from wl.reconcile import (
-    BrokerHolding,
-    BrokerTrade,
-    Instrument,
-    compare,
-)
+from wl.reconcile import BrokerHolding, BrokerRecords, BrokerTrade, Instrument, compare
 from wl.sources import gleif, sec
 from wl.sources.trades import NewTrade  # noqa: TC001  (the add_trade tool's argument)
 from wl.store import Store
@@ -237,11 +232,15 @@ def describe_tables(store: Store) -> dict[str, Row]:
 
 def list_companies(settings: Settings, group: str | None) -> list[Row]:
     """List the watchlist entries as they stand in ``watchlist.yaml``."""
+    companies = _watchlist(settings).companies
+    return [c.model_dump(exclude_none=True) for c in companies if group in (None, c.group)]
+
+
+def _watchlist(settings: Settings) -> Watchlist:
     if not settings.watchlist_path.exists():
         msg = f"{settings.watchlist_path} not found; start from watchlist.example.yaml"
         raise ToolError(msg)
-    companies = load_watchlist(settings.watchlist_path).companies
-    return [c.model_dump(exclude_none=True) for c in companies if group in (None, c.group)]
+    return load_watchlist(settings.watchlist_path)
 
 
 def lookup(settings: Settings, query: str) -> Row:
@@ -554,30 +553,15 @@ def thesis_of(store: Store, slug: str, today: date) -> Row:
     }
 
 
-def reconciliation(
-    settings: Settings,
-    trades: list[BrokerTrade] | None,
-    holdings: list[BrokerHolding] | None,
-    instruments: list[Instrument] | None,
-    since: date | None,
-) -> Row:
+def reconciliation(settings: Settings, records: BrokerRecords) -> Row:
     """Compare a broker's records with trades.yaml and watchlist.yaml as they stand."""
-    if not settings.watchlist_path.exists():
-        msg = f"{settings.watchlist_path} not found; start from watchlist.example.yaml"
-        raise ToolError(msg)
+    watchlist = _watchlist(settings)
     try:
         ours = trades_file.read(settings.trades_path)
     except TradesEditError as exc:
         msg = f"{settings.trades_path} does not load: {exc}"
         raise ToolError(msg) from exc
-    result = compare(
-        load_watchlist(settings.watchlist_path),
-        ours,
-        trades=trades,
-        holdings=holdings,
-        instruments=instruments,
-        since=since,
-    )
+    result = compare(watchlist, ours, records)
     return result.model_dump(mode="json", exclude_none=True)
 
 
@@ -986,9 +970,9 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         position after it (null once sold out). For several trades at once, `add_trades`.
         """
         today = datetime.now(UTC).date()
-        recorded = change(lambda: live.add_trade(settings, trade, today))
+        filed = change(lambda: live.add_trade(settings, trade, today))
         position = read(lambda store: position_row(store, trade.slug))
-        return {"trade": recorded.trade_id, "report": recorded.report, "position": position}
+        return {"trade": filed.trade_ids[0], "report": filed.report, "position": position}
 
     @server.tool(annotations=_EDIT)
     def add_trades(trades: list[NewTrade]) -> dict[str, object]:
@@ -1000,10 +984,10 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         touched (null once sold out).
         """
         today = datetime.now(UTC).date()
-        recorded = change(lambda: live.add_trades(settings, trades, today))
+        filed = change(lambda: live.add_trades(settings, trades, today))
         slugs = sorted({trade.slug for trade in trades})
         positions = read(lambda store: {slug: position_row(store, slug) for slug in slugs})
-        return {"trades": recorded.trade_ids, "report": recorded.report, "positions": positions}
+        return {"trades": list(filed.trade_ids), "report": filed.report, "positions": positions}
 
     @server.tool(annotations=_READ)
     def reconcile(
@@ -1029,8 +1013,9 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         `not_in_list`. Show the owner the result; file `missing` with `add_trades` only once
         the owner agrees, and never correct a difference without asking.
         """
+        records = BrokerRecords(trades=trades, holdings=holdings, watchlist=watchlist, since=since)
         with lock:
-            return reconciliation(settings, trades, holdings, watchlist, since)
+            return reconciliation(settings, records)
 
     @server.tool(annotations=_REMOVE)
     def remove_trade(id: str) -> dict[str, object]:  # noqa: A002

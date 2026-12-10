@@ -4,6 +4,7 @@ from datetime import date
 from typing import TYPE_CHECKING, cast
 
 import anyio
+import pytest
 from mcp import Client
 
 from wl import watchlist_file
@@ -11,15 +12,17 @@ from wl.config import Watchlist
 from wl.mcp_server import build_server
 from wl.reconcile import (
     BrokerHolding,
+    BrokerRecords,
     BrokerTrade,
     FieldGap,
     Instrument,
     TradesReport,
+    Unfound,
+    company_of,
     compare,
     compare_holdings,
     compare_trades,
     compare_watchlist,
-    find,
 )
 from wl.sources.trades import TradeEntry
 
@@ -64,30 +67,33 @@ def trades_report(
 
 # ---------------------------------------------------------------- instruments
 def test_an_instrument_is_found_by_isin_then_by_ticker() -> None:
-    assert find(Instrument(isin=ACME_ISIN.lower(), ticker="OTHER"), COMPANIES) == COMPANIES[0]
-    assert find(Instrument(ticker="euro-co", mic="XAMS"), COMPANIES) == COMPANIES[1]
-    assert find(Instrument(isin="NL0000000002", ticker="EURO-CO"), COMPANIES) == COMPANIES[1]
-    # a company whose ISIN differs is another security, whatever its ticker
-    assert find(Instrument(isin="GB0000000003", ticker="ACME"), COMPANIES) == (
-        "no company with ISIN GB0000000003 or ticker ACME"
-    )
-    assert find(Instrument(isin="GB0000000003"), COMPANIES) == "no company with ISIN GB0000000003"
-    assert find(Instrument(ticker="EURO-CO", mic="XNYS"), COMPANIES) == (
-        "no company with ticker EURO-CO"
-    )
-    assert find(Instrument(name="Acme Corp"), COMPANIES) == "neither an ISIN nor a ticker given"
+    assert company_of(Instrument(isin=ACME_ISIN.lower(), ticker="OTHER"), COMPANIES) == COMPANIES[0]
+    assert company_of(Instrument(ticker=" euro-co ", mic="xams"), COMPANIES) == COMPANIES[1]
+    assert company_of(Instrument(isin="NL0000000002", ticker="EURO-CO"), COMPANIES) == COMPANIES[1]
+
+
+@pytest.mark.parametrize(
+    ("instrument", "reason"),
+    [
+        # a company whose ISIN differs is another security, whatever its ticker
+        (Instrument(isin="GB0000000003", ticker="ACME"),
+         "no company with ISIN GB0000000003 or ticker ACME"),
+        (Instrument(isin="GB0000000003"), "no company with ISIN GB0000000003"),
+        (Instrument(ticker="EURO-CO", mic="XNYS"), "no company with ticker EURO-CO"),
+        (Instrument(name="Acme Corp"), "no ISIN and no ticker given"),
+    ],
+)  # fmt: skip
+def test_an_instrument_that_is_none_of_ours_says_why(instrument: Instrument, reason: str) -> None:
+    assert company_of(instrument, COMPANIES) == Unfound(reason)
 
 
 def test_a_ticker_two_companies_share_matches_none() -> None:
-    other_line = make_company("twin-two", isin=None, mic="XLON")
-    twin_two = other_line.model_copy(
-        update={"listing": other_line.listing.model_copy(update={"ticker": "TWIN"})}
-    )
+    twin_two = make_company("twin-two", isin=None, mic="XLON", ticker="TWIN")
     companies = (*COMPANIES, twin_two)
-    assert find(Instrument(ticker="TWIN"), companies) == (
+    assert company_of(Instrument(ticker="TWIN"), companies) == Unfound(
         "ticker TWIN matches twin, twin-two; give its ISIN or exchange"
     )
-    assert find(Instrument(ticker="TWIN", mic="XLON"), companies) == twin_two
+    assert company_of(Instrument(ticker="TWIN", mic="XLON"), companies) == twin_two
 
 
 # ---------------------------------------------------------------- trades
@@ -136,6 +142,13 @@ def test_a_matched_trade_with_another_price_differs() -> None:
         FieldGap(field="price", ours=40.001, broker=41.0),
         FieldGap(field="fee", ours=0.0, broker=1.0),
     )
+
+
+def test_a_matched_trade_with_another_share_count_differs() -> None:
+    (gap,) = trades_report(
+        [theirs("OR-1", "2026-11-02", shares=3)], [ours("OR-1", "2026-11-02")]
+    ).differs
+    assert gap.gaps == (FieldGap(field="shares", ours=2.0, broker=3.0),)
 
 
 def test_a_trade_a_day_apart_is_the_same_trade_with_another_date() -> None:
@@ -214,10 +227,11 @@ def test_the_watchlist_is_compared_both_ways() -> None:
 
 
 def test_only_the_records_given_are_compared() -> None:
-    result = compare(WATCHLIST, [], instruments=[ACME])
+    result = compare(WATCHLIST, [], BrokerRecords(watchlist=[ACME]))
     assert (result.trades, result.holdings) == (None, None)
     assert result.watchlist is not None
-    both = compare(WATCHLIST, [], trades=[theirs("OR-1", "2026-11-02")], holdings=[])
+    records = BrokerRecords(trades=[theirs("OR-1", "2026-11-02")], holdings=[])
+    both = compare(WATCHLIST, [], records)
     assert both.holdings is not None
     assert [(g.slug, g.with_missing) for g in both.holdings.differs] == [("acme", 2.0)]
 

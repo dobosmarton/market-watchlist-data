@@ -15,22 +15,26 @@ from __future__ import annotations
 
 import datetime as dt
 import math
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from wl.models import TradeSide
 from wl.sources.trades import TradeEntry, shares_held
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from wl.config import Company, Watchlist
 
 SAME_TRADE_DAYS = 1  # a broker's trade day and ours may differ this much (time zone, settlement)
 SHARES_TOLERANCE = 1e-6  # brokers round fractional shares; closer than this is the same count
 PRICE_TOLERANCE = 1e-4  # relative: a price typed in is rounded to the cent
 FEE_TOLERANCE = 0.005  # half a cent
+
+# identifiers and currencies compare in capitals, without the spaces a copy may bring along
+type Code = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=1)]
+type TradeField = Literal["date", "side", "shares", "price", "fee", "ccy"]
 
 
 class _Frozen(BaseModel):
@@ -41,9 +45,9 @@ class _Frozen(BaseModel):
 class Instrument(_Frozen):
     """A security as a broker names it; give the ISIN when the broker has it."""
 
-    isin: str | None = None
-    ticker: str | None = None
-    mic: str | None = Field(default=None, description="the exchange's MIC, if the broker gives it")
+    isin: Code | None = None
+    ticker: Code | None = None
+    mic: Code | None = Field(default=None, description="the exchange's MIC, if the broker gives it")
     name: str | None = None
 
 
@@ -57,7 +61,7 @@ class BrokerTrade(_Frozen):
     shares: float = Field(gt=0)
     price: float = Field(gt=0, description="per share, in ccy")
     fee: float = Field(default=0.0, ge=0, description="in ccy")
-    ccy: str = Field(pattern=r"^[A-Za-z]{3}$", description="the currency of price and fee")
+    ccy: Code = Field(pattern=r"^[A-Za-z]{3}$", description="the currency of price and fee")
     eur_rate: float | None = Field(
         default=None, gt=0, description="units of ccy per EUR, if the broker converted"
     )
@@ -70,8 +74,17 @@ class BrokerHolding(_Frozen):
     shares: float = Field(ge=0)
 
 
+class BrokerRecords(_Frozen):
+    """Whichever of a broker's records are to be compared; a kind left out is not compared."""
+
+    trades: Sequence[BrokerTrade] | None = None
+    holdings: Sequence[BrokerHolding] | None = None
+    watchlist: Sequence[Instrument] | None = None
+    since: dt.date | None = None  # judge our trades from this day on; else the broker's first
+
+
 # ---------------------------------------------------------------- what does not agree
-class Unmatched(_Frozen):
+class UnknownInstrument(_Frozen):
     instrument: Instrument
     reason: str
 
@@ -90,7 +103,7 @@ class OtherCurrency(_Frozen):
 
 
 class FieldGap(_Frozen):
-    field: str
+    field: TradeField
     ours: float | dt.date | str
     broker: float | dt.date | str
 
@@ -105,7 +118,7 @@ class TradeGap(_Frozen):
 
 
 class TradesReport(_Frozen):
-    since: dt.date | None  # file trades from this day on are judged
+    since: dt.date | None  # our trades from this day on are judged
     matched: int
     missing: tuple[TradeEntry, ...]  # ready for add_trades
     differs: tuple[TradeGap, ...]
@@ -123,10 +136,10 @@ class HoldingGap(_Frozen):
 
 class HoldingsReport(_Frozen):
     differs: tuple[HoldingGap, ...]
-    unknown: tuple[Unmatched, ...]
+    unknown: tuple[UnknownInstrument, ...]
 
 
-class Listed(_Frozen):
+class WatchedCompany(_Frozen):
     slug: str
     name: str
     isin: str | None
@@ -135,8 +148,8 @@ class Listed(_Frozen):
 
 
 class WatchlistReport(_Frozen):
-    not_on_watchlist: tuple[Unmatched, ...]  # in the broker's list, not on ours
-    not_in_list: tuple[Listed, ...]  # on our watchlist, not in the broker's list
+    not_on_watchlist: tuple[UnknownInstrument, ...]  # in the broker's list, not on ours
+    not_in_list: tuple[WatchedCompany, ...]  # on our watchlist, not in the broker's list
 
 
 class Reconciliation(_Frozen):
@@ -145,42 +158,44 @@ class Reconciliation(_Frozen):
     watchlist: WatchlistReport | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Unfound:
+    """Why an instrument is none of our companies."""
+
+    reason: str
+
+
 # ---------------------------------------------------------------- comparing
-def compare(  # noqa: PLR0913  (each record kind is optional)
-    watchlist: Watchlist,
-    ours: Sequence[TradeEntry],
-    *,
-    trades: Sequence[BrokerTrade] | None = None,
-    holdings: Sequence[BrokerHolding] | None = None,
-    instruments: Sequence[Instrument] | None = None,
-    since: dt.date | None = None,
+def compare(
+    watchlist: Watchlist, ours: Sequence[TradeEntry], records: BrokerRecords
 ) -> Reconciliation:
     """Compare whichever of the broker's records are given with our trades and watchlist."""
     companies = watchlist.companies
-    trades_report = None if trades is None else compare_trades(trades, ours, companies, since)
-    missing = () if trades_report is None else trades_report.missing
+    trades = records.trades
+    report = None if trades is None else compare_trades(trades, ours, companies, records.since)
+    missing = () if report is None else report.missing
+    holdings = records.holdings
+    instruments = records.watchlist
     return Reconciliation(
-        trades=trades_report,
+        trades=report,
         holdings=None if holdings is None else compare_holdings(holdings, ours, missing, companies),
         watchlist=None if instruments is None else compare_watchlist(instruments, companies),
     )
 
 
-def find(instrument: Instrument, companies: Sequence[Company]) -> Company | str:
+def company_of(instrument: Instrument, companies: Sequence[Company]) -> Company | Unfound:
     """Return the company an instrument is, or why it is none of them.
 
     The ticker is tried only against companies without an ISIN, or for an instrument without
     one: a company whose ISIN differs is another security, whatever its ticker.
     """
-    isin = instrument.isin.strip().upper() if instrument.isin else None
-    if isin:
+    isin, ticker, mic = instrument.isin, instrument.ticker, instrument.mic
+    if isin is not None:
         by_isin = [company for company in companies if company.isin == isin]
         if len(by_isin) == 1:
             return by_isin[0]
-    ticker = instrument.ticker.strip().upper() if instrument.ticker else None
     if ticker is None:
-        return f"no company with ISIN {isin}" if isin else "neither an ISIN nor a ticker given"
-    mic = instrument.mic.strip().upper() if instrument.mic else None
+        return Unfound(f"no company with ISIN {isin}" if isin else "no ISIN and no ticker given")
     by_ticker = [
         company
         for company in companies
@@ -192,8 +207,9 @@ def find(instrument: Instrument, companies: Sequence[Company]) -> Company | str:
         return by_ticker[0]
     if by_ticker:
         slugs = ", ".join(company.slug for company in by_ticker)
-        return f"ticker {ticker} matches {slugs}; give its ISIN or exchange"
-    return f"no company with {f'ISIN {isin} or ' if isin else ''}ticker {ticker}"
+        return Unfound(f"ticker {ticker} matches {slugs}; give its ISIN or exchange")
+    looked_for = f"ISIN {isin} or ticker {ticker}" if isin else f"ticker {ticker}"
+    return Unfound(f"no company with {looked_for}")
 
 
 def compare_trades(
@@ -202,45 +218,43 @@ def compare_trades(
     companies: Sequence[Company],
     since: dt.date | None,
 ) -> TradesReport:
-    """Pair the broker's trades with ours; list what is missing, differs or is left over."""
-    currency = {company.slug: company.listing.ccy for company in companies}
+    """Pair the broker's trades with ours; list what is missing, differs or is left over.
+
+    Pairing by id comes first for every trade, so a trade filed under the broker's id is
+    never taken by another trade that only looks like it.
+    """
     ordered = sorted(broker, key=lambda trade: trade.date)
     left = {entry.id: entry for entry in ours}  # ours not paired yet, in file order
     pairs: list[tuple[TradeEntry, BrokerTrade]] = []
-    unpaired: list[tuple[str, BrokerTrade, str]] = []
+    ours_to_find: list[tuple[str, BrokerTrade, str]] = []  # (id to file under, trade, slug)
     unknown: list[UnknownTrade] = []
     other: list[OtherCurrency] = []
     for trade_id, trade in zip(_unique_ids(ordered), ordered, strict=True):
-        mine = left.pop(trade_id, None)
-        if mine is not None:
-            pairs.append((mine, trade))
+        if trade_id in left:
+            pairs.append((left.pop(trade_id), trade))
             continue
-        found = find(trade.instrument, companies)
-        if isinstance(found, str):
-            unknown.append(UnknownTrade(trade=trade, reason=found))
-        elif trade.ccy.upper() != found.listing.ccy:
-            other.append(OtherCurrency(trade=trade, slug=found.slug, listing_ccy=found.listing.ccy))
-        else:
-            unpaired.append((trade_id, trade, found.slug))
+        match _ours_or_why_not(trade, companies):
+            case UnknownTrade() as stranger:
+                unknown.append(stranger)
+            case OtherCurrency() as other_line:
+                other.append(other_line)
+            case slug:
+                ours_to_find.append((trade_id, trade, slug))
     missing: list[TradeEntry] = []
-    for trade_id, trade, slug in unpaired:
+    for trade_id, trade, slug in ours_to_find:
         mine = _closest(trade, slug, list(left.values()))
         if mine is None:
             missing.append(_entry(trade_id, trade, slug))
         else:
-            del left[mine.id]
-            pairs.append((mine, trade))
+            pairs.append((left.pop(mine.id), trade))
     first = since or min((trade.date for trade in broker), default=None)
-    differs = (
-        TradeGap(id=mine.id, broker_id=trade.id, slug=mine.slug, gaps=gaps)
-        for mine, trade in pairs
-        if (gaps := _gaps(mine, trade, currency.get(mine.slug)))
-    )
+    currency = {company.slug: company.listing.ccy for company in companies}
+    gaps = [_trade_gap(mine, trade, currency.get(mine.slug)) for mine, trade in pairs]
     return TradesReport(
         since=first,
         matched=len(pairs),
         missing=tuple(missing),
-        differs=tuple(differs),
+        differs=tuple(gap for gap in gaps if gap is not None),
         only_in_file=() if first is None else tuple(e for e in left.values() if e.date >= first),
         unknown=tuple(unknown),
         other_currency=tuple(other),
@@ -255,16 +269,15 @@ def compare_holdings(
 ) -> HoldingsReport:
     """List each company whose shares at the broker differ from what our trades add up to."""
     broker: dict[str, float] = {}
-    unknown: list[Unmatched] = []
+    unknown: list[UnknownInstrument] = []
     for holding in holdings:
-        found = find(holding.instrument, companies)
-        if isinstance(found, str):
-            unknown.append(Unmatched(instrument=holding.instrument, reason=found))
-        else:
-            broker[found.slug] = broker.get(found.slug, 0.0) + holding.shares
+        match company_of(holding.instrument, companies):
+            case Unfound(reason):
+                unknown.append(UnknownInstrument(instrument=holding.instrument, reason=reason))
+            case company:
+                broker[company.slug] = broker.get(company.slug, 0.0) + holding.shares
     held = shares_held(ours)
     after = shares_held([*ours, *missing])
-    slugs = sorted({*broker, *held, *after})
     differs = (
         HoldingGap(
             slug=slug,
@@ -272,7 +285,7 @@ def compare_holdings(
             ours=held.get(slug, 0.0),
             with_missing=after.get(slug, 0.0),
         )
-        for slug in slugs
+        for slug in sorted({*broker, *held, *after})
         if abs(broker.get(slug, 0.0) - after.get(slug, 0.0)) > SHARES_TOLERANCE
     )
     return HoldingsReport(differs=tuple(differs), unknown=tuple(unknown))
@@ -283,25 +296,15 @@ def compare_watchlist(
 ) -> WatchlistReport:
     """List the broker's entries we do not watch, and the companies its list lacks."""
     watched: set[str] = set()
-    unmatched: list[Unmatched] = []
+    unknown: list[UnknownInstrument] = []
     for instrument in instruments:
-        found = find(instrument, companies)
-        if isinstance(found, str):
-            unmatched.append(Unmatched(instrument=instrument, reason=found))
-        else:
-            watched.add(found.slug)
-    lacking = (
-        Listed(
-            slug=company.slug,
-            name=company.name,
-            isin=company.isin,
-            ticker=company.listing.ticker,
-            mic=company.listing.mic,
-        )
-        for company in companies
-        if company.slug not in watched
-    )
-    return WatchlistReport(not_on_watchlist=tuple(unmatched), not_in_list=tuple(lacking))
+        match company_of(instrument, companies):
+            case Unfound(reason):
+                unknown.append(UnknownInstrument(instrument=instrument, reason=reason))
+            case company:
+                watched.add(company.slug)
+    lacking = (_watched(company) for company in companies if company.slug not in watched)
+    return WatchlistReport(not_on_watchlist=tuple(unknown), not_in_list=tuple(lacking))
 
 
 def _unique_ids(trades: Sequence[BrokerTrade]) -> list[str]:
@@ -314,6 +317,19 @@ def _unique_ids(trades: Sequence[BrokerTrade]) -> list[str]:
     return ids
 
 
+def _ours_or_why_not(
+    trade: BrokerTrade, companies: Sequence[Company]
+) -> str | UnknownTrade | OtherCurrency:
+    """Return the slug of the company a trade is in, or why it is not ours to file."""
+    match company_of(trade.instrument, companies):
+        case Unfound(reason):
+            return UnknownTrade(trade=trade, reason=reason)
+        case company if trade.ccy != company.listing.ccy:
+            return OtherCurrency(trade=trade, slug=company.slug, listing_ccy=company.listing.ccy)
+        case company:
+            return company.slug
+
+
 def _closest(trade: BrokerTrade, slug: str, ours: Sequence[TradeEntry]) -> TradeEntry | None:
     """Our unpaired trade most like the broker's: same company and side, nearest day and size."""
     options = [
@@ -323,10 +339,11 @@ def _closest(trade: BrokerTrade, slug: str, ours: Sequence[TradeEntry]) -> Trade
         and entry.side == trade.side
         and abs((entry.date - trade.date).days) <= SAME_TRADE_DAYS
     ]
+    if not options:
+        return None
     return min(
         options,
         key=lambda entry: (abs((entry.date - trade.date).days), abs(entry.shares - trade.shares)),
-        default=None,
     )
 
 
@@ -343,7 +360,8 @@ def _entry(trade_id: str, trade: BrokerTrade, slug: str) -> TradeEntry:
     )
 
 
-def _gaps(mine: TradeEntry, trade: BrokerTrade, listing_ccy: str | None) -> tuple[FieldGap, ...]:
+def _trade_gap(mine: TradeEntry, trade: BrokerTrade, listing_ccy: str | None) -> TradeGap | None:
+    """Return how a paired trade differs between the two sides, or None when it agrees."""
     gaps: list[FieldGap] = []
     if mine.date != trade.date:
         gaps.append(FieldGap(field="date", ours=mine.date, broker=trade.date))
@@ -355,6 +373,18 @@ def _gaps(mine: TradeEntry, trade: BrokerTrade, listing_ccy: str | None) -> tupl
         gaps.append(FieldGap(field="price", ours=mine.price, broker=trade.price))
     if abs(mine.fee - trade.fee) > FEE_TOLERANCE:
         gaps.append(FieldGap(field="fee", ours=mine.fee, broker=trade.fee))
-    if listing_ccy is not None and trade.ccy.upper() != listing_ccy:
-        gaps.append(FieldGap(field="ccy", ours=listing_ccy, broker=trade.ccy.upper()))
-    return tuple(gaps)
+    if listing_ccy is not None and trade.ccy != listing_ccy:
+        gaps.append(FieldGap(field="ccy", ours=listing_ccy, broker=trade.ccy))
+    if not gaps:
+        return None
+    return TradeGap(id=mine.id, broker_id=trade.id, slug=mine.slug, gaps=tuple(gaps))
+
+
+def _watched(company: Company) -> WatchedCompany:
+    return WatchedCompany(
+        slug=company.slug,
+        name=company.name,
+        isin=company.isin,
+        ticker=company.listing.ticker,
+        mic=company.listing.mic,
+    )
