@@ -52,6 +52,7 @@ wide AS (
         any_value(b.debt_current) AS debt_current,
         any_value(b.debt) AS balance_sheet_debt,
         max(CASE WHEN l.concept = 'shares_diluted' THEN l.value END) AS shares_reported,
+        max(CASE WHEN l.concept = 'shares_basic' THEN l.value END) AS shares_basic,
         max(CASE WHEN l.concept = 'eps_diluted' THEN l.value END) AS eps_diluted,
         -- the year's revenue line names the filing, else its net income line
         coalesce(

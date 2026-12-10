@@ -491,10 +491,11 @@ class Store:
         return {str(row["id"]) for row in rows}
 
     def gaps(self, today: date) -> list[Row]:
-        """Companies whose latest fiscal year misses concepts or is out of date.
+        """Companies whose figures miss concepts, are out of date or give a doubtful market cap.
 
-        A year is out of date once it ended over 16 months before ``today``: the next one has
-        ended and its annual report is due within four months. ``period_end`` None: no years.
+        The missing concepts and doubtful market caps come from ``marts.fin_gaps``. A year is
+        out of date once it ended over 16 months before ``today``: the next one has ended and
+        its annual report is due within four months. ``period_end`` None: no years.
         """
         return self.query(
             """

@@ -72,6 +72,11 @@
   `marts.balance_sheet` (annual report dates and interim period ends); `fin_annual` and
   `fin_ttm` read it, never their own formula. Net debt takes off cash and short-term
   investments, for our companies and for peers alike.
+- A market cap counts `fin_ttm.market_cap_shares`: the newest weighted basic shares (they hold
+  pre-funded warrants), raised to a newer cover page's count when that is larger. Never the
+  diluted count, whose convertible-note shares the EV already counts as debt. The cover count
+  (`dei`, kind `cover`) is dated by its filing, so no year, quarter or balance sheet reads it.
+  `marts.fin_gaps` flags a market cap more than 25% from the data source's (its `limits`).
 - EBITDA adds back the write-downs inside operating profit (`fin_annual.write_downs`) and leaves
   out one-off gains typed under `adjustments:` (`one_off_gains`), as the peers' typed EBITDA
   does. Never map non-operating impairments (investments, equity-method stakes, credit

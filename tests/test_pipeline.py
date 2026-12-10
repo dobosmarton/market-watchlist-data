@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import date
 from typing import TYPE_CHECKING
 
@@ -10,7 +11,7 @@ import pytest
 from wl import pipeline
 from wl.config import Watchlist
 from wl.export import write_exports
-from wl.models import Fact, FxRate, PriceBar
+from wl.models import Fact, FxRate, ListingFigures, PriceBar
 from wl.pipeline import CompanyJob, FxJob, Job, RunReport, build_jobs
 from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.store import Store
@@ -196,6 +197,109 @@ def test_ttm_keeps_the_annual_value_without_last_years_comparative(loaded: Store
         loaded, "SELECT basis, period_end, revenue, net_income FROM fin_ttm WHERE slug = 'acme'"
     )
     assert (basis, period_end, revenue, net_income) == ("annual", date(2024, 12, 31), 2e9, 1.4e8)
+
+
+# ---------------------------------------------------------------- the share count of a market cap
+BASIC_SHARES = "WeightedAverageNumberOfSharesOutstandingBasic"
+ACME_PRICE = 50.0  # the loaded fixture's latest close, in ACME's reporting currency
+
+
+def cover_page(shares: float, *, on: date, form: str = "10-K") -> Fact:
+    """Build the count of shares outstanding on the cover page of a filing ACME made ``on``."""
+    fact = us_fact("EntityCommonStockSharesOutstanding", shares, start=None, end=on, unit="shares")
+    return fact.model_copy(update={"taxonomy": "dei", "form": form, "filed": on})
+
+
+def basic_shares_2024(shares: float) -> Fact:
+    """Build ACME's weighted basic share count over its fiscal 2024."""
+    return us_fact(BASIC_SHARES, shares, start=date(2024, 1, 1), end=date(2024, 12, 31),
+                   unit="shares")  # fmt: skip
+
+
+def market_cap_shares(store: Store) -> float:
+    (shares,) = one(store, "SELECT market_cap_shares FROM fin_ttm WHERE slug = 'acme'")
+    return shares
+
+
+def test_a_market_cap_counts_the_basic_shares_not_the_diluted(loaded: Store) -> None:
+    # the diluted 100m can hold a convertible note's shares, which EV already counts as debt
+    loaded.replace_facts("acme", [*acme_facts(), basic_shares_2024(9e7)])
+    market_cap = one(loaded, "SELECT market_cap FROM valuation WHERE slug = 'acme'")
+    assert market_cap == (pytest.approx(9e7 * ACME_PRICE),)
+
+
+def test_the_multiples_over_time_count_the_basic_shares_too(loaded: Store) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), basic_shares_2024(8e7)])
+    today = one(loaded, "SELECT value FROM valuation_history WHERE latest AND metric = 'pe'")
+    assert today == (pytest.approx(8e7 * ACME_PRICE / 1e8),)  # over net income of 100m
+
+
+@pytest.mark.parametrize(
+    ("cover", "shares"),
+    [
+        (cover_page(1.2e8, on=date(2025, 2, 15)), 1.2e8),
+        (cover_page(8e7, on=date(2025, 2, 15)), 1e8),
+        (cover_page(1.2e8, on=date(2024, 11, 5), form="10-Q"), 1e8),
+    ],
+    ids=[
+        "shares issued since the year",
+        "fewer than the average, which holds pre-funded warrants",
+        "a cover page older than the year",
+    ],
+)
+def test_a_cover_page_raises_the_count_only_when_newer_and_larger(
+    loaded: Store, cover: Fact, shares: float
+) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), cover])
+    assert market_cap_shares(loaded) == shares
+
+
+def test_a_quarters_basic_count_outranks_the_years(loaded: Store) -> None:
+    basic = quarterly_fact(BASIC_SHARES, 1.05e8, start=date(2025, 4, 1), end=H1_2025[1],
+                           unit="shares")  # fmt: skip
+    loaded.replace_facts("acme", [*acme_facts(), *half_year(), basic])
+    assert market_cap_shares(loaded) == 1.05e8
+
+
+def test_a_10q_cover_page_is_no_interim_period(loaded: Store) -> None:
+    # dated a month after the half year, the cover page must not pass for a newer quarter
+    cover = cover_page(1.15e8, on=date(2025, 7, 31), form="10-Q")
+    loaded.replace_facts("acme", [*acme_facts(), *half_year(), cover])
+    row = one(
+        loaded,
+        "SELECT period_end, balance_sheet_end, cash, market_cap_shares FROM fin_ttm "
+        "WHERE slug = 'acme'",
+    )
+    assert row == (H1_2025[1], H1_2025[1], 6e8, 1.15e8)
+
+
+def acme_listing(market_cap: float) -> ListingFigures:
+    return ListingFigures(
+        symbol="ACME", slug="acme", name="Acme", as_of=date(2026, 10, 27), ccy="USD",
+        fin_ccy="USD", market_cap=market_cap, ebitda=None, debt=None, cash=None,
+        net_income=None, revenue=None, change_52w=None, source="yahoo",
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("listed_market_cap", "gap"),
+    [(3.5e9, "market cap +43% against yahoo's: check the share count"), (4.5e9, None)],
+    ids=["ours 43% above", "ours 11% above"],
+)
+def test_gaps_flag_a_market_cap_far_from_the_data_sources(
+    loaded: Store, listed_market_cap: float, gap: str | None
+) -> None:
+    loaded.upsert_listing_figures([acme_listing(listed_market_cap)])  # ours: 100m shares at 50
+    assert {row["slug"]: row["missing"] for row in loaded.gaps(_IN_2025)}.get("acme") == gap
+
+
+def test_gaps_pass_over_a_market_cap_that_is_not_a_number(loaded: Store) -> None:
+    loaded.upsert_prices([
+        PriceBar(slug="acme", date=date(2026, 10, 28), open=None, high=None, low=None,
+                 close=math.nan, volume=None, ccy="USD", source="yahoo")
+    ])  # fmt: skip
+    loaded.upsert_listing_figures([acme_listing(1e9)])
+    assert "acme" not in {row["slug"] for row in loaded.gaps(_IN_2025)}
 
 
 # ---------------------------------------------------------------- companies without revenue

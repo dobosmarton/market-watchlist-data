@@ -90,7 +90,7 @@ def export() -> None:
 
 @app.command()
 def gaps() -> None:
-    """List concepts missing from each company's latest fiscal year, and years out of date."""
+    """List missing concepts, years out of date and market caps far from the data source's."""
     settings = Settings()
     _build(settings)
     with Store.open(settings) as store:

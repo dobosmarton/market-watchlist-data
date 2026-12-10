@@ -17,6 +17,13 @@ MODEL (
 -- needed neither and the year to date has no write-down.
 -- The balance sheet and the diluted share count come from the latest interim period,
 -- falling back to the annual report; balance_sheet_end is the date the cash is from.
+-- market_cap_shares is the count a market cap multiplies the price by: the newest period's
+-- weighted basic shares (diluted where no basic count is filed), raised to the count on a
+-- filing's cover page when that page is no older than the period and gives more. Basic,
+-- since the diluted count can add the shares of convertible notes that the enterprise value
+-- already counts as debt; weighted, since it holds pre-funded warrants (shares in all but
+-- name), which a count of shares outstanding leaves out; the cover page, since shares issued
+-- after the period are in no average yet.
 WITH latest_fy AS (
     SELECT * FROM marts.fin_annual
     QUALIFY row_number() OVER (PARTITION BY slug ORDER BY period_end DESC) = 1
@@ -29,6 +36,7 @@ quarterly AS (
     JOIN main.concept_map AS m ON m.tag = f.tag AND m.taxonomy IN (f.taxonomy, '*')
     JOIN main.companies AS c ON c.slug = f.slug
     WHERE (f.form LIKE '10-Q%' OR f.form = 'interim')
+      AND m.kind IN ('flow', 'instant')  -- a cover page's count has no period
       AND f.unit IN (c.reporting_ccy, 'shares', c.reporting_ccy || '/shares')
     QUALIFY row_number() OVER (
         PARTITION BY f.slug, m.concept, f.period_start, f.period_end
@@ -99,24 +107,57 @@ newest_quarter AS (
     GROUP BY q.slug
 ),
 quarter_shares AS (
-    -- the quarter's diluted weighted shares at the newest interim period end
+    -- the quarter's weighted shares at the newest interim period end (the quarter alone, not
+    -- the year to date)
     SELECT
         q.slug,
-        max(q.value) FILTER (
-            WHERE q.concept = 'shares_diluted'
-              AND date_diff('day', q.period_start, q.period_end) BETWEEN 80 AND 100
-        ) AS shares_diluted
+        max(q.value) FILTER (WHERE q.concept = 'shares_diluted') AS shares_diluted,
+        max(q.value) FILTER (WHERE q.concept = 'shares_basic') AS shares_basic
     FROM quarterly AS q
     JOIN newest_quarter AS n ON n.slug = q.slug AND n.period_end = q.period_end
+    WHERE date_diff('day', q.period_start, q.period_end) BETWEEN 80 AND 100
     GROUP BY q.slug
 ),
 quarter_end AS (
     -- the balance sheet (marts.balance_sheet) and the shares at the newest interim period end
-    SELECT n.slug, n.period_end, b.cash, b.short_term_investments, b.debt, s.shares_diluted
+    SELECT
+        n.slug, n.period_end, b.cash, b.short_term_investments, b.debt, s.shares_diluted,
+        s.shares_basic
     FROM newest_quarter AS n
     LEFT JOIN marts.balance_sheet AS b
         ON b.slug = n.slug AND b.period_end = n.period_end AND b.basis = 'interim'
     LEFT JOIN quarter_shares AS s USING (slug)
+),
+period_shares AS (
+    -- the weighted shares of the newest period that gives them: its quarter, else its year
+    SELECT
+        y.slug,
+        coalesce(q.period_end, y.period_end) AS period_end,
+        CASE
+            WHEN q.slug IS NOT NULL THEN coalesce(q.shares_basic, q.shares_diluted)
+            ELSE coalesce(y.shares_basic, y.shares_diluted)
+        END AS shares
+    FROM latest_fy AS y
+    LEFT JOIN quarter_end AS q
+        ON q.slug = y.slug AND (q.shares_basic IS NOT NULL OR q.shares_diluted IS NOT NULL)
+),
+cover_shares AS (
+    -- the newest count of shares outstanding on a filing's cover page, as of that page's date;
+    -- of two filings with the same date, the later one
+    SELECT f.slug, f.value AS shares, f.period_end AS as_of
+    FROM main.raw_facts AS f
+    JOIN main.concept_map AS m ON m.tag = f.tag AND m.taxonomy IN (f.taxonomy, '*')
+    WHERE m.kind = 'cover' AND f.unit = 'shares'
+    QUALIFY row_number() OVER (
+        PARTITION BY f.slug ORDER BY f.period_end DESC, f.filed DESC NULLS LAST
+    ) = 1
+),
+market_cap_shares AS (
+    SELECT
+        p.slug,
+        greatest(p.shares, CASE WHEN c.as_of >= p.period_end THEN c.shares END) AS shares
+    FROM period_shares AS p
+    LEFT JOIN cover_shares AS c USING (slug)
 ),
 sourced_lines AS (
     -- a data source's trusted trailing lines, only for companies that file no interim reports
@@ -186,6 +227,7 @@ combined AS (
         CASE WHEN b.cash IS NOT NULL THEN b.period_end ELSE y.period_end END AS balance_sheet_end,
         coalesce(b.debt, y.debt) AS debt,
         coalesce(b.shares_diluted, y.shares_diluted) AS shares_diluted,
+        m.shares AS market_cap_shares,
         -- a figure worked out from two others never mixes periods: all its parts trailing, or
         -- the fiscal year's figure
         CASE
@@ -211,6 +253,7 @@ combined AS (
     FROM latest_fy AS y
     LEFT JOIN trailing AS t USING (slug)
     LEFT JOIN quarter_end AS b USING (slug)
+    LEFT JOIN market_cap_shares AS m USING (slug)
 )
 SELECT
     slug,
@@ -229,6 +272,7 @@ SELECT
     balance_sheet_end,
     debt,
     shares_diluted,
+    market_cap_shares,
     op_margin_pct,
     fcf,
     ebitda,

@@ -70,14 +70,17 @@ TABLES = {
     "balance_sheet": "one row per company, date and basis (annual report or interim): cash, "
     "short-term investments and debt in the reporting currency, worked out once for fin_annual "
     "and fin_ttm; net debt takes off cash and short-term investments",
-    "fin_gaps": "companies whose latest fiscal year misses concepts (missing is a list)",
+    "fin_gaps": "companies whose latest fiscal year misses concepts, or whose market cap is "
+    "over 25% from the data source's (missing is a list)",
     "funding": "one row per company: burns_cash (an operating loss and cash going out of "
     "operations over the same period, filed figures only), cash_burn (capex less operating "
     "cash flow) over the trailing twelve months where filed interim figures give every flow, "
     "else the fiscal year (basis, period_end), cash and short-term investments of the newest "
     "balance sheet (balance_sheet_end) and runway_years, how many years of burn they cover",
     "valuation": "one row per company: ratios on fin_ttm; money in the reporting currency "
-    "except price and market_cap_quote (quote currency) and market_cap_eur (EUR); full units",
+    "except price and market_cap_quote (quote currency) and market_cap_eur (EUR); full units; "
+    "market cap counts market_cap_shares (weighted basic shares, or a newer cover page's "
+    "count when larger), never the diluted count",
     "price_signals": "one row per company as of its latest close (quote currency): returns, "
     "50/200-day averages and their last crosses, 52-week range and drawdown, volatility, "
     "volume against usual, watchlist rank; *_bars_ago counts trading days",
@@ -1029,10 +1032,13 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
 
     @server.tool(annotations=_READ)
     def gaps() -> list[dict[str, object]]:
-        """Companies whose latest fiscal year misses figures or is out of date.
+        """Companies whose figures miss concepts, are out of date or give a doubtful market cap.
 
         "out of date": the year ended over 16 months ago, so a newer annual report should exist
         but the source has none (add it by hand in financials/<slug>.yaml, or switch source).
+        "market cap ... check the share count": ours is over 25% from the data source's, so
+        the share count may be wrong (a split, a unit, a class of shares left out); a company
+        with many pre-funded warrants is counted with them, and so stays above it.
         period_end null: no years at all.
         """
         return read(gap_list)

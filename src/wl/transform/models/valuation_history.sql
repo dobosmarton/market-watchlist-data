@@ -6,8 +6,9 @@ MODEL (
 -- Each company's valuation multiples month by month, and today's (latest = true), all worked
 -- out the same way so today can be compared with the company's own past:
 -- the month's last close, the share count and balance sheet of the latest annual report that
--- was out by then (report_lag_days after the fiscal year end), money in the reporting
--- currency at that day's ECB rate. One row per company, date and metric:
+-- was out by then (report_lag_days after the fiscal year end; the weighted basic count, or the
+-- diluted one where no basic count is filed, as for marts.fin_ttm's market_cap_shares), money
+-- in the reporting currency at that day's ECB rate. One row per company, date and metric:
 --   ev_ebitda        enterprise value / EBITDA of that fiscal year
 --   ev_ebitda_cycle  enterprise value / average EBITDA of up to five fiscal years (at least
 --                    three), so a cyclical company's peak year does not make it look cheap
@@ -24,7 +25,7 @@ WITH limits AS (
 annual AS (
     SELECT
         f.slug, f.period_end, f.ccy, f.revenue, f.net_income, f.ebitda,
-        f.shares_diluted * b.basis_factor AS shares,
+        coalesce(f.shares_basic, f.shares_diluted) * b.basis_factor AS shares,
         CASE
             WHEN f.cash IS NOT NULL
                 THEN coalesce(f.debt, 0) - f.cash - coalesce(f.short_term_investments, 0)

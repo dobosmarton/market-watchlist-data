@@ -12,7 +12,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Literal
 
-type Kind = Literal["flow", "instant"]
+type Kind = Literal["flow", "instant", "cover"]
 
 ANY_TAXONOMY = "*"
 # Figures typed in from annual reports (sources/manual.py): tag = concept name, lowest priority.
@@ -45,11 +45,13 @@ class Concept(StrEnum):
     DEBT_CURRENT = "debt_current"
     SHORT_TERM_BORROWINGS = "short_term_borrowings"
     SHARES_DILUTED = "shares_diluted"
+    SHARES_BASIC = "shares_basic"
+    SHARES_OUTSTANDING = "shares_outstanding"
     EPS_DILUTED = "eps_diluted"
 
 
-# Balance-sheet values at the fiscal year end. Everything else, including the weighted
-# average share count, is a flow reported over the fiscal year.
+# Balance-sheet values at the fiscal year end. Everything else but the cover-page counts
+# (COVER), including the weighted average share count, is a flow reported over the fiscal year.
 INSTANTS = frozenset(
     {
         Concept.CASH,
@@ -63,6 +65,10 @@ INSTANTS = frozenset(
         Concept.SHORT_TERM_BORROWINGS,
     }
 )
+
+# Counts dated by a filing's cover page, not by a period: no year, quarter or balance sheet
+# reads them, only the share count a market cap uses (marts.fin_ttm).
+COVER = frozenset({Concept.SHARES_OUTSTANDING})
 
 
 # Concepts whose tags are totals and parts of one another, filed side by side: the largest
@@ -78,6 +84,8 @@ LARGEST_WINS = frozenset(
 
 
 def kind(concept: Concept) -> Kind:
+    if concept in COVER:
+        return "cover"
     return "instant" if concept in INSTANTS else "flow"
 
 
@@ -262,6 +270,16 @@ TAGS: dict[Concept, list[tuple[str, str]]] = {
         ("ifrs-full", "AdjustedWeightedAverageShares"),
         ("ifrs-full", "WeightedAverageShares"),
     ],
+    # The weighted basic count, which a market cap counts (marts.fin_ttm): it holds pre-funded
+    # warrants, and never the shares of convertible notes that the diluted count can add.
+    Concept.SHARES_BASIC: [
+        ("us-gaap", "WeightedAverageNumberOfSharesOutstandingBasic"),
+        ("us-gaap", "WeightedAverageNumberOfShareOutstandingBasicAndDiluted"),
+        ("ifrs-full", "WeightedAverageShares"),
+    ],
+    # The count of shares outstanding on a filing's cover page, dated by that page: newer than
+    # any period's average, so it shows the shares issued since.
+    Concept.SHARES_OUTSTANDING: [("dei", "EntityCommonStockSharesOutstanding")],
     # Most ESEF filers tag EPS but not the share count; fin_annual derives shares from it.
     Concept.EPS_DILUTED: [
         ("us-gaap", "EarningsPerShareDiluted"),
