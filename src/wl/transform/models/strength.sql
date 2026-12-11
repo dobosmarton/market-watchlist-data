@@ -4,19 +4,15 @@ MODEL (
 );
 
 -- How safe each company's balance sheet is, and whether it hands shares back: one row per
--- company. The score's strength part grades these on fixed thresholds (score_parts).
+-- company. The score's strength part grades these on fixed thresholds (marts.measured_parts).
 --   net_debt, ebitda   marts.valuation's (trailing twelve months where interim reports allow),
 --                      in the reporting currency (ccy); net_debt_ebitda is NULL without a
 --                      positive EBITDA
 --   interest_cover     the latest fiscal year's operating profit over its interest expense,
---                      NULL where none was filed
+--                      NULL where none was filed (marts.strength_history)
 --   share_growth_3y_pct  the share count's yearly growth over three years (marts.dilution)
 WITH latest AS (
-    SELECT
-        slug, fiscal_year,
-        CASE WHEN interest_expense > 0 THEN op_income / interest_expense END AS interest_cover
-    FROM marts.fin_annual
-    QUALIFY row_number() OVER (PARTITION BY slug ORDER BY period_end DESC) = 1
+    SELECT slug, fiscal_year, interest_cover FROM marts.strength_history WHERE latest
 )
 
 SELECT

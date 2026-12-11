@@ -63,7 +63,8 @@ TABLES = {
     "fin_annual": "one row per company and fiscal year, reporting currency, full units; "
     "ebitda adds back write_downs (impairments inside operating profit) and leaves out "
     "one_off_gains (typed in financials/<slug>.yaml); gross_profit is the filed line, else "
-    "revenue less the cost of revenue; equity includes non-controlling interests",
+    "revenue less the cost of revenue; equity includes non-controlling interests; net_debt "
+    "takes off cash and short-term investments",
     "fin_ttm": "one row per company: trailing twelve months where interim figures allow "
     "(basis 'ttm'), otherwise the latest fiscal year (basis 'annual'); ttm_figures lists the "
     "figures that are trailing, the rest are the fiscal year's; ttm_source filed (10-Qs) or "
@@ -178,6 +179,13 @@ TABLES = {
     "score_weights": "the decision score's rulesets (established, emerging, pre_revenue: the "
     "company's strategy in profile): one row per ruleset and part with its weight; each "
     "ruleset's weights add up to 1",
+    "rulesets": "one row per ruleset (as score_log holds them, older names too): bet, how its "
+    "companies are held (position or small bet), and progress_from_checks, whether its "
+    "progress part is the record of the research checks rather than graded from figures",
+    "measured_parts": "the parts graded from a company's own filed figures (quality, strength, "
+    "progress, dilution), one row per company, part and set of figures: score from -2 to +2 "
+    "and reason; current marks the figures today's score reads, the other rows grade each "
+    "fiscal year ending period_end (today's strength, on trailing debt, has no period_end)",
     "score_parts": "one row per company and part of the decision score (thesis, quality, "
     "history, peers, strength, progress, funding, dilution, long_term, hype; only the parts "
     "of the company's ruleset): score from -2 to +2, weight, reason, ruleset",
@@ -194,16 +202,22 @@ TABLES = {
     "followed, dividends included: return_pct (own currency), return_eur_pct, the peers' "
     "median return, the benchmark index (EUR) and the excess over each (percentage points)",
     "score_outcomes": "one row per logged company-month and horizon: the score, verdict, "
-    "ruleset and part scores then, due (when the outcome is known) and, once known, the "
-    "returns and excess over peers and index",
-    "track_record": "per horizon, verdict and benchmark (peers or index): observations, "
-    "months, average and median excess return, hit_pct, meaningful (12+ months)",
-    "part_record": "per source (logged, or backtest of the own-history part), horizon, part, "
-    "scale_version (points on different scales are measured apart) and benchmark: mean_ic "
-    "(rank correlation of the part's score with the excess return), "
-    "average excess where the part said +1 or more, between, -1 or less; meaningful",
+    "ruleset, bet (rulesets') and part scores then, due (when the outcome is known) and, once "
+    "known, the returns and excess over peers and index",
+    "track_record": "per horizon, bet (position or small bet), verdict and benchmark (peers or "
+    "index): observations, months, average and median excess return, hit_pct (positions "
+    "only), avg_return_pct (with equal stakes, the gain of all of them together) and "
+    "worst_return_pct (the largest single loss), meaningful (12+ months)",
+    "part_record": "per source (logged, or backtest: the own-history part and the parts graded "
+    "from filed figures tried on the past), horizon, part, scale_version (points on different "
+    "scales are measured apart) and benchmark: mean_ic (rank correlation of the part's score "
+    "with the excess return), average excess where the part said +1 or more, between, -1 or "
+    "less; meaningful",
     "history_backtest": "the own-history part tried on the past: per company and month-end, "
     "the percentile against earlier months only, the part score it gives, what followed",
+    "measured_backtest": "the parts graded from filed figures (measured_parts) tried on the "
+    "past: per company, part and month-end, the part score on the latest annual report out by "
+    "then (period_end), what followed",
     "positions": "one row per company we hold shares of (from our trades): shares, avg_cost, "
     "cost, price, value, gain and gain_pct in the trading currency (ccy); cost_eur, value_eur, "
     "gain_eur and gain_eur_pct in EUR (cost at each buy day's rate); weight_pct of all open "
@@ -486,14 +500,16 @@ _TRACK_RECORD_CAVEATS = (
     "weights on it. Monthly observations over 6 months or more overlap, so neighbouring months "
     "are not independent. An outcome is known only once its horizon has passed, so the "
     "longest horizons have no logged outcomes for years; until then only the backtest reads "
-    "them. The backtest covers only the own-history part, on companies chosen today "
-    "(survivors, and our selection), with today's industry and multiple: read it as a "
-    "direction, not proof."
+    "them. The backtest tries the own-history part and the parts graded from filed figures "
+    "(quality, strength, progress, dilution) on companies chosen today (survivors, and our "
+    "selection), with today's industry, multiple and ruleset: read it as a direction, not "
+    "proof, and never fit the thresholds to it. For small bets the hit rate says little: most "
+    "lose and a few pay for the rest, so read the average return and the largest loss."
 )
 
 
 def track_record_of(store: Store) -> Row:
-    """How the scores did: the logged verdicts and parts, and the own-history backtest."""
+    """How the scores did: the logged verdicts and parts, and the parts tried on the past."""
     (log,) = store.query(
         """
         SELECT min(as_of) AS since, max(as_of) AS latest, count(DISTINCT as_of) AS days,
@@ -504,7 +520,7 @@ def track_record_of(store: Store) -> Row:
     (pending,) = store.query(
         "SELECT min(due) AS next_outcome_due FROM score_outcomes WHERE return_pct IS NULL"
     )
-    verdicts = store.query("SELECT * FROM track_record ORDER BY horizon, verdict, benchmark")
+    verdicts = store.query("SELECT * FROM track_record ORDER BY horizon, bet, verdict, benchmark")
     parts = store.query(
         """
         SELECT * EXCLUDE (source) FROM part_record
@@ -513,8 +529,8 @@ def track_record_of(store: Store) -> Row:
     )
     backtest = store.query(
         """
-        SELECT * EXCLUDE (source, part) FROM part_record
-        WHERE source = 'backtest' ORDER BY horizon, benchmark
+        SELECT * EXCLUDE (source) FROM part_record
+        WHERE source = 'backtest' ORDER BY horizon, part, benchmark
         """
     )
 
@@ -525,7 +541,7 @@ def track_record_of(store: Store) -> Row:
             "verdicts": [_cleaned(row) for row in verdicts],
             "parts": [_cleaned(row) for row in parts],
         },
-        "history_backtest": [_cleaned(row) for row in backtest],
+        "backtest": [_cleaned(row) for row in backtest],
         "caveats": _TRACK_RECORD_CAVEATS,
     }
 
@@ -1028,14 +1044,17 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
 
         Every refresh logs each company's score and parts. logged: since when, how many
         months, and the next date an outcome becomes known; verdicts: per horizon (months, see
-        return_horizons), verdict and benchmark, how the stocks did against their industry's peers
-        (each in its own currency) and against a world index in EUR, dividends included:
-        average excess return and hit_pct (a buy that beat the benchmark, a sell that
-        lagged it); parts: per part, mean_ic (above 0, a higher part score went with a
-        better return) and the average excess where the part said for, neutral, against.
-        history_backtest: the own-history part tried on ten years of the past, an early
-        and biased read. Read caveats before drawing conclusions: below 12 months
-        (meaningful false) do not suggest changing the weights.
+        return_horizons), bet (position or small bet), verdict and benchmark, how the stocks did
+        against their industry's peers (each in its own currency) and against a world index in
+        EUR, dividends included: average excess return, hit_pct for positions (a buy that beat
+        the benchmark, a sell that lagged it), and for small bets avg_return_pct (with equal
+        stakes, the gain of all of them together) and worst_return_pct (the largest single
+        loss); parts: per part, mean_ic (above 0, a higher part score went with a better
+        return) and the average excess where the part said for, neutral, against. backtest:
+        the same per part for the own-history part and the parts graded from filed figures
+        (quality, strength, progress, dilution) tried on ten years of the past, an early and
+        biased read. Read caveats before drawing conclusions: below 12 months (meaningful
+        false) do not suggest changing the weights.
         """
         return read(track_record_of)
 

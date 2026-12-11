@@ -5,8 +5,9 @@ MODEL (
 
 -- How well each part of the score foretold what followed, per source, horizon, part, scale
 -- version and benchmark (peers or index):
---   source              logged: the parts as logged (score_outcomes); backtest: the
---                       own-history part tried on the past (history_backtest)
+--   source              logged: the parts as logged (score_outcomes); backtest: the parts
+--                       tried on the past, the own-history part (history_backtest) and those
+--                       graded from filed figures (measured_backtest)
 --   scale_version       what the part's points meant (score_parts): points logged on
 --                       different scales are measured apart; the backtest uses today's
 --   mean_ic             the rank correlation between the part's score and the excess
@@ -27,6 +28,16 @@ WITH limits AS (
         -1.0 AS low_to     -- this low or lower counts as "against"
 ),
 
+backtests AS (
+    SELECT slug, 'history' AS part, month, horizon, part_score, excess_peers_pct, excess_index_pct
+    FROM marts.history_backtest
+
+    UNION ALL
+
+    SELECT slug, part, month, horizon, part_score, excess_peers_pct, excess_index_pct
+    FROM marts.measured_backtest
+),
+
 observations AS (
     SELECT
         'logged' AS source, o.horizon, o.month, o.slug, p.part, p.scale_version, p.score,
@@ -37,10 +48,10 @@ observations AS (
     UNION ALL
 
     SELECT
-        'backtest', b.horizon, b.month, b.slug, 'history', s.scale_version, b.part_score,
+        'backtest', b.horizon, b.month, b.slug, b.part, s.scale_version, b.part_score,
         b.excess_peers_pct, b.excess_index_pct
-    FROM marts.history_backtest AS b
-    JOIN marts.score_parts AS s ON s.slug = b.slug AND s.part = 'history'
+    FROM backtests AS b
+    JOIN marts.score_parts AS s USING (slug, part)
 ),
 
 -- one row per benchmark

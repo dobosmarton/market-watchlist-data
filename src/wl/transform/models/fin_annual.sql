@@ -4,7 +4,8 @@ MODEL (
 );
 
 -- One row per company and fiscal year with the mapped concepts in the reporting currency.
--- Cash and debt come from marts.balance_sheet (basis 'annual'), where debt is worked out.
+-- Cash and debt come from marts.balance_sheet (basis 'annual'), where debt is worked out; net
+-- debt takes off cash and short-term investments, and is NULL where no cash was filed.
 -- EBITDA adds back the write-downs inside operating profit (write_downs), as the peers'
 -- figures typed from their reports do: a D&A line that includes them, else the write-downs
 -- net of reversals, else the largest of the aggregate and the sum of the asset classes; all
@@ -130,6 +131,8 @@ SELECT
     -- most ESEF filers tag diluted EPS but not the share count behind it
     coalesce(w.shares_reported, w.net_income / nullif(w.eps_diluted, 0)) AS shares_diluted,
     w.balance_sheet_debt AS debt,
+    coalesce(w.balance_sheet_debt, 0) - w.cash - coalesce(w.short_term_investments, 0)
+        AS net_debt,
     w.op_income / nullif(w.revenue, 0) * 100 AS op_margin_pct,
     w.cfo - w.capex AS fcf,
     w.op_income + w.dna + coalesce(w.write_downs, 0) - coalesce(w.one_off_gains, 0) AS ebitda

@@ -6,9 +6,9 @@ MODEL (
 -- Each company's valuation multiples month by month, and today's (latest = true), all worked
 -- out the same way so today can be compared with the company's own past:
 -- the month's last close, the share count and balance sheet of the latest annual report that
--- was out by then (report_lag_days after the fiscal year end; the weighted basic count, or the
--- diluted one where no basic count is filed, as for marts.fin_ttm's market_cap_shares), money
--- in the reporting currency at that day's ECB rate. One row per company, date and metric:
+-- was out by then (marts.annual_reports; the weighted basic count, or the diluted one where no
+-- basic count is filed, as for marts.fin_ttm's market_cap_shares), money in the reporting
+-- currency at that day's ECB rate. One row per company, date and metric:
 --   ev_ebitda        enterprise value / EBITDA of that fiscal year
 --   ev_ebitda_cycle  enterprise value / average EBITDA of up to five fiscal years (at least
 --                    three), so a cyclical company's peak year does not make it look cheap
@@ -17,28 +17,21 @@ MODEL (
 -- A multiple on a loss or on negative EBITDA is not meaningful and has no row.
 WITH limits AS (
     SELECT
-        90 AS report_lag_days,     -- an annual report is taken as known this long after year end
         3 AS cycle_min_years,      -- fiscal years the cycle-adjusted multiple needs (of up to 5)
         1.3 AS share_split_ratio   -- as in share_basis: smaller ratios are distributions
 ),
 
 annual AS (
     SELECT
-        f.slug, f.period_end, f.ccy, f.revenue, f.net_income, f.ebitda,
+        f.slug, f.period_end, f.ccy, f.revenue, f.net_income, f.ebitda, f.net_debt,
         coalesce(f.shares_basic, f.shares_diluted) * b.basis_factor AS shares,
-        CASE
-            WHEN f.cash IS NOT NULL
-                THEN coalesce(f.debt, 0) - f.cash - coalesce(f.short_term_investments, 0)
-        END AS net_debt,
         -- the average of this fiscal year and up to four before it
         avg(f.ebitda) OVER cycle AS ebitda_cycle,
         count(f.ebitda) OVER cycle AS cycle_years,
-        f.period_end + l.report_lag_days AS known_from,
-        lead(f.period_end + l.report_lag_days) OVER (PARTITION BY f.slug ORDER BY f.period_end)
-            AS known_until
+        r.known_from, r.known_until
     FROM marts.fin_annual AS f
     JOIN marts.share_basis AS b USING (slug, period_end)
-    CROSS JOIN limits AS l
+    JOIN marts.annual_reports AS r USING (slug, period_end)
     WINDOW cycle AS (
         PARTITION BY f.slug ORDER BY f.period_end ROWS BETWEEN 4 PRECEDING AND CURRENT ROW
     )

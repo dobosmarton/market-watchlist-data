@@ -15,9 +15,8 @@ MODEL (
 -- that is not settled before it says buy (marts.scores).
 -- strategy is the watchlist entry's `strategy:` where the owner set one, else the screen; it
 -- is the decision score's ruleset (marts.score_parts).
--- bet: how the strategy is held. An emerging or pre-revenue company is a small bet, of a fixed
--- small size (marts.size_limits) and added to only on proof (marts.scores); an established
--- company, or one without a fiscal year, a position.
+-- bet: how the strategy is held (marts.rulesets): an emerging or pre-revenue company as a small
+-- bet, an established company, or one without a fiscal year, as a position.
 -- bank: its industry is valued on P/E, as a bank's or an insurer's is: its debt is its raw
 -- material and its cash flows are its trade, so the score and the signals leave both alone.
 -- burns_cash and runway_years are marts.funding's.
@@ -68,8 +67,7 @@ chosen AS (
 SELECT
     c.slug,
     k.strategy,
-    CASE WHEN k.strategy IN ('emerging', 'pre_revenue') THEN 'small bet' ELSE 'position' END
-        AS bet,
+    b.bet,
     s.screen,
     c.strategy IS NOT NULL AS set_in_watchlist,
     s.settled, s.fiscal_year_end, s.years, s.profitable_years, s.positive_fcf_years, s.ccy,
@@ -83,5 +81,6 @@ SELECT
     f.burns_cash, f.runway_years
 FROM main.companies AS c
 JOIN chosen AS k ON k.slug = c.slug
+JOIN marts.rulesets AS b ON b.ruleset = coalesce(k.strategy, 'established')
 LEFT JOIN screened AS s ON s.slug = c.slug
 LEFT JOIN marts.funding AS f ON f.slug = c.slug

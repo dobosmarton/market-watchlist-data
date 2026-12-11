@@ -68,7 +68,12 @@
   ruleset (established, emerging, pre_revenue): its strategy in `marts.profile`, never chosen
   by slug; its industry file names its multiple and peers, not its ruleset. The weights of
   each live only in `marts.score_weights`. Emerging and pre-revenue companies are small
-  bets, whose `action` words (start small, add on proof, stop) live in `scores.sql`.
+  bets (`marts.rulesets` says how each ruleset is held), whose `action` words (start small,
+  add on proof, stop) live in `scores.sql`. The parts graded from filed figures (quality,
+  strength, progress, dilution) are graded once, in `marts.measured_parts`, for today and
+  for every fiscal year: `score_parts` reads today's rows, the backtest the rest. Their
+  measures are worked out per fiscal year in the `*_history` marts, and `marts.quality`,
+  `dilution` and `progress` are each history's latest row.
   Industry files (`industries/<key>.yaml`, gitignored; `industries.example/` is loaded by a
   test) keep the long-term trend and the hype reading apart. Every multiple of a listed share is worked out
   in `marts.listing_multiples` and nowhere else: over a source's raw trailing amounts
@@ -78,7 +83,9 @@
   build) is history: never rewrite past days and never delete it with a company. Outcomes,
   the track record and the backtest are derived in the marts. When what a part's points mean
   changes, raise `scale_version` in `score_parts.sql`. Each score is logged with its ruleset;
-  rows logged before rulesets have none and count as established.
+  rows logged before rulesets have none and count as established. The backtests use only
+  what was known on each past day (an annual report from `marts.annual_reports`' date on)
+  and today's thresholds: never tune a threshold to them.
 - A company's cash, short-term investments and debt are worked out once, in
   `marts.balance_sheet` (annual report dates and interim period ends); `fin_annual` and
   `fin_ttm` read it, never their own formula. Net debt takes off cash and short-term

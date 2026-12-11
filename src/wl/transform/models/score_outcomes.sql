@@ -8,7 +8,8 @@ MODEL (
 -- (marts.forward_returns). The score was known by the month-end, so nothing after it is
 -- used. due is the month-end the outcome is known by; until then the returns are empty.
 -- The part scores are carried along, so the record can be read part by part, and so is the
--- ruleset the score was made on (scores logged before rulesets were all established).
+-- ruleset the score was made on (scores logged before rulesets were all established), with how
+-- its companies are held (bet: a position or a small bet, marts.rulesets).
 WITH cohorts AS (
     SELECT
         slug, last_day(as_of) AS month, as_of, score, verdict, held,
@@ -36,13 +37,14 @@ parts AS (
 
 SELECT
     c.slug, c.month, c.as_of, h.horizon, last_day(c.month + to_months(h.horizon)) AS due,
-    c.score, c.verdict, c.held, c.ruleset,
+    c.score, c.verdict, c.held, c.ruleset, b.bet,
     p.thesis, p.history, p.peers, p.long_term, p.hype, p.funding, p.dilution, p.quality,
     p.strength, p.progress,
     r.return_pct, r.return_eur_pct, r.peers_return_pct, r.peers_used, r.index_return_pct,
     r.excess_peers_pct, r.excess_index_pct
 FROM cohorts AS c
 CROSS JOIN marts.return_horizons AS h
+LEFT JOIN marts.rulesets AS b USING (ruleset)
 LEFT JOIN parts AS p USING (slug, as_of)
 LEFT JOIN marts.forward_returns AS r
     ON r.slug = c.slug AND r.month = c.month AND r.horizon = h.horizon

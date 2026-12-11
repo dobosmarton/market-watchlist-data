@@ -24,7 +24,7 @@ from wl.sources.price_history import TradingDay, parse_market_closes
 from wl.sources.yahoo_figures import currency
 from wl.store import Store
 
-from .conftest import burning_year, fiscal_year, with_industry, with_notes
+from .conftest import burning_year, fiscal_year, per_year, with_industry, with_notes, year_ends
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -62,16 +62,18 @@ def with_closes(
     store.replace_price_history(slug, [PriceHistory(slug=slug, closes=monthly, splits=())])
 
 
-def market(symbol: str, kind: MarketKind, *closes: float) -> list[MarketClose]:
-    days = month_ends(JAN_2025, len(closes))
+def market(
+    symbol: str, kind: MarketKind, *closes: float, start: date = JAN_2025
+) -> list[MarketClose]:
+    days = month_ends(start, len(closes))
     return [
         MarketClose(symbol=symbol, kind=kind, date=day, adj_close=close, ccy="EUR", source="t")
         for day, close in zip(days, closes, strict=True)
     ]
 
 
-def with_index(store: Store, *closes: float) -> None:
-    store.replace_index_closes(market("IWDA.AS", "index", *closes))
+def with_index(store: Store, *closes: float, start: date = JAN_2025) -> None:
+    store.replace_index_closes(market("IWDA.AS", "index", *closes, start=start))
 
 
 def with_logged(  # noqa: PLR0913
@@ -331,6 +333,30 @@ def test_the_ruleset_and_the_cash_burners_parts_are_carried_into_the_outcomes(
     ]
 
 
+@pytest.mark.parametrize(
+    ("ruleset", "bet"),
+    [(None, "position"), ("established", "position"), ("emerging", "small bet"),
+     ("pre_revenue", "small bet"), ("cash_burning", "small bet"), ("early_stage", "small bet")],
+)  # fmt: skip
+def test_each_outcome_says_how_its_company_was_held(
+    loaded: Store, ruleset: str | None, bet: str
+) -> None:
+    with_logged(loaded, "acme", date(2025, 1, 20), 70.0, "buy", ruleset=ruleset)
+
+    rows = loaded.query("SELECT DISTINCT bet FROM score_outcomes WHERE slug = 'acme'")
+
+    assert rows == [{"bet": bet}]
+
+
+def test_every_ruleset_says_how_its_companies_are_held(loaded: Store) -> None:
+    unheld = loaded.query(
+        "SELECT DISTINCT ruleset FROM score_weights "
+        "WHERE ruleset NOT IN (SELECT ruleset FROM rulesets)"
+    )
+
+    assert unheld == []
+
+
 def test_an_outcome_waits_for_its_horizon(loaded: Store) -> None:
     with_logged(loaded, "acme", date(2025, 1, 20), 70.0, "buy")
     with_closes(loaded, "acme", 100.0, 102.0, 104.0, 110.0)
@@ -355,9 +381,25 @@ def test_a_buy_that_beat_the_index_counts_as_a_hit(loaded: Store) -> None:
         "SELECT * FROM track_record WHERE horizon = 3 AND verdict = 'buy' AND benchmark = 'index'"
     )
 
-    assert (row["observations"], row["hit_pct"]) == (1, pytest.approx(100.0))
+    assert (row["bet"], row["observations"], row["hit_pct"]) == ("position", 1, 100.0)
     assert row["avg_excess_pct"] == pytest.approx(6.0)
     assert row["meaningful"] is False  # one month is far from twelve
+
+
+def test_small_bets_are_measured_by_their_gain_together_and_their_worst_loss(
+    loaded: Store,
+) -> None:
+    with_index(loaded, 100.0, 100.0, 100.0, 100.0)
+    for slug, end in (("a", 160.0), ("b", 70.0), ("c", 90.0)):  # one pays for the other two
+        with_logged(loaded, slug, date(2025, 1, 20), 70.0, "buy", ruleset="emerging")
+        with_closes(loaded, slug, 100.0, 100.0, 100.0, end)
+
+    (row,) = loaded.query("SELECT * FROM track_record WHERE horizon = 3 AND benchmark = 'index'")
+
+    # one in three won, which says little: no hit rate
+    assert (row["bet"], row["hit_pct"], row["avg_return_pct"], row["worst_return_pct"]) == (
+        "small bet", None, pytest.approx(20 / 3), pytest.approx(-30.0),
+    )  # fmt: skip
 
 
 def test_a_part_that_ranks_the_returns_gets_a_positive_correlation(loaded: Store) -> None:
@@ -424,6 +466,70 @@ def test_the_backtest_measures_what_followed(loaded: Store) -> None:
     assert row["return_pct"] == pytest.approx((69 / 66 - 1) * 100)
 
 
+# ---------------------------------------------------------------- the measured parts' backtest
+def test_the_measured_parts_grade_each_fiscal_year_and_mark_todays(loaded: Store) -> None:
+    with_rising_history(loaded)
+
+    rows = loaded.query(
+        "SELECT period_end, current FROM measured_parts WHERE slug = 'acme' "
+        "AND part = 'strength' ORDER BY period_end NULLS LAST"
+    )
+
+    years = [(date(year, 12, 31), False) for year in (2021, 2022, 2023, 2024)]
+    assert [(r["period_end"], r["current"]) for r in rows] == [*years, (None, True)]
+
+
+def test_a_month_is_graded_on_the_latest_annual_report_out_by_then(loaded: Store) -> None:
+    with_rising_history(loaded)  # fiscal 2023's report is out 90 days after its end
+
+    rows = loaded.query(
+        "SELECT month, period_end FROM measured_backtest WHERE part = 'strength' "
+        "AND horizon = 3 AND month IN ('2024-02-29', '2024-03-31') ORDER BY month"
+    )
+
+    assert [(r["month"], r["period_end"]) for r in rows] == [
+        (date(2024, 2, 29), date(2022, 12, 31)), (date(2024, 3, 31), date(2023, 12, 31)),
+    ]  # fmt: skip
+
+
+def test_only_the_parts_a_company_is_scored_on_are_tried(loaded: Store) -> None:
+    with_rising_history(loaded)  # established: dilution and progress graded, not scored
+
+    graded = loaded.query("SELECT DISTINCT part FROM measured_parts ORDER BY part")
+    tried = loaded.query("SELECT DISTINCT part FROM measured_backtest")
+
+    assert ([r["part"] for r in graded], [r["part"] for r in tried]) == (
+        ["dilution", "progress", "strength"], ["strength"],
+    )  # fmt: skip
+
+
+def test_a_pre_revenue_companys_progress_is_not_tried_on_its_figures(loaded: Store) -> None:
+    with_notes(loaded)  # its progress part is the record of its checks
+    loaded.replace_facts("acme", [  # two fiscal years without revenue, the burn halving
+        *per_year("NetIncomeLoss", [-2e8, -1e8]),
+        *per_year("NetCashProvidedByUsedInOperatingActivities", [-2e8, -1e8]),
+        *per_year("PaymentsToAcquirePropertyPlantAndEquipment", [1e7, 1e7]),
+        *year_ends("CashAndCashEquivalentsAtCarryingValue", [5e8, 4e8]),
+    ])  # fmt: skip
+    with_closes(loaded, "acme", *[10.0] * 8)
+
+    graded = loaded.query("SELECT 1 FROM measured_parts WHERE part = 'progress'")
+    tried = loaded.query("SELECT 1 FROM measured_backtest WHERE part = 'progress'")
+
+    assert (len(graded), len(tried)) == (1, 0)  # fiscal 2024's, today's too
+
+
+def test_the_part_record_reads_both_backtests(loaded: Store) -> None:
+    with_rising_history(loaded)
+    with_index(loaded, *[100.0] * 40, start=date(2022, 4, 30))
+
+    rows = loaded.query(
+        "SELECT DISTINCT part FROM part_record WHERE source = 'backtest' ORDER BY part"
+    )
+
+    assert [r["part"] for r in rows] == ["history", "strength"]
+
+
 # ---------------------------------------------------------------- the tool
 def test_the_track_record_tool_reports_the_log_and_the_caveats(loaded: Store) -> None:
     with_notes(loaded)
@@ -434,5 +540,5 @@ def test_the_track_record_tool_reports_the_log_and_the_caveats(loaded: Store) ->
     log = found["logged"]
     assert isinstance(log, dict)
     assert (log["days"], log["months"], log["next_outcome_due"]) == (1, 1, "2027-01-31")
-    assert found["history_backtest"] == []
+    assert found["backtest"] == []
     assert "12 months" in str(found["caveats"])

@@ -319,15 +319,23 @@ dividends reinvested.
 - Each company's last score of a month is measured from that month-end over 3, 6, 12, 24 and
   36 months (`marts.return_horizons`): its return against the median of its industry's peers
   (each in its own currency) and, in EUR, against the index (`marts.score_outcomes`).
-- `marts.track_record` sums the verdicts up: average excess return and how often a buy beat
-  the benchmark or a sell lagged it. `marts.part_record` shows for each part whether a higher
+- `marts.track_record` sums the verdicts up by bet, a position or a small bet (what the
+  score's ruleset was then): the average excess return and, for positions, how often a buy
+  beat the benchmark or a sell lagged it. Most small bets lose and a few pay for the rest, so
+  for them the share that won says little: the record shows the average return, with equal
+  stakes the gain of all of them together, and the largest single loss.
+  `marts.part_record` shows for each part whether a higher
   part score went with a better return (the rank correlation within each month, averaged),
   apart for each `scale_version`, so points logged before a part's scale changed are never
   mixed with points after.
   Logged part scores let the past be re-scored with other weights.
 - `marts.history_backtest` tries the own-history part on the past ten years, each month
-  against only the months before it. It is an early read with a bias: these are companies
-  chosen today.
+  against only the months before it, and `marts.measured_backtest` the parts graded from
+  filed figures (quality, strength, progress, dilution), each month on the latest annual
+  report out by then (90 days after the fiscal year end), with today's thresholds. They are
+  early reads with a bias: these are companies chosen today, and a weak company that is on
+  the list today is often one that recovered. Read them for a part that points the wrong way
+  for years, never to tune a threshold.
 
 Below twelve months of outcomes the numbers are mostly noise (`meaningful` is false); the
 weights should not change on them.
@@ -360,7 +368,7 @@ like "which companies have net cash and trade below 10× EV/EBITDA?".
 | `scores` | every company ranked by its decision score, with the verdict (buy, hold, sell) and the main reasons |
 | `score` | one company's score in full: each part and its reason, its own valuation history, its peers |
 | `industries` | the narrow industries, with the long-term trend and the hype reading and their evidence |
-| `track_record` | how accurate the scores have been: verdicts and parts against peers and a world index, and the own-history backtest |
+| `track_record` | how accurate the scores have been: verdicts by bet and parts against peers and a world index, and the parts tried on the past |
 | `positions` | what you hold, from `trades.yaml`: shares, average cost, value and gain per position in its currency and in EUR, your view of it, the total, and the size limits of small bets |
 | `trades` | your trades, oldest first, with the position and cost each leaves and what each sell realised |
 | `add_trade`, `add_trades`, `remove_trade` | record a buy or sell you report in `trades.yaml` (or several at once), or take one back |

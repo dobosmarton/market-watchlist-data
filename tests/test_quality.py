@@ -51,6 +51,17 @@ def test_return_on_capital_is_the_median_of_the_last_five_years(listed: Store) -
     assert (row["roc_pct"], row["roc_years"]) == (pytest.approx(20.0), 5)
 
 
+def test_each_earlier_year_is_measured_on_the_years_up_to_it(listed: Store) -> None:
+    listed.replace_facts("acme", returns([9e8, 5e7, 1e8, 2e8, 3e8, 4e8], [1e9] * 6))
+    rows = listed.query(
+        "SELECT roc_pct, latest FROM quality_history WHERE slug = 'acme' ORDER BY period_end"
+    )
+    assert [(row["roc_pct"], row["latest"]) for row in rows] == [
+        (90.0, False), (47.5, False), (10.0, False), (15.0, False), (20.0, False),
+        (20.0, True),  # the one quality shows
+    ]  # fmt: skip
+
+
 def test_a_year_without_positive_capital_has_no_return_on_capital(listed: Store) -> None:
     listed.replace_facts("acme", returns([1e8, 1e8, 1e8], [1e9, -5e8, 1e9]))
     row = quality(listed)
