@@ -35,6 +35,7 @@ dev = [
     "inline-snapshot>=0.19",
     "pytest>=8.3",
     "pytest-cov>=6.0",
+    "pytest-xdist>=3.9.0",
     "respx>=0.22",
     "ruff>=0.11",
     "ty>=0.0.30",
@@ -92,7 +93,8 @@ python-version = "3.13"
 # ---------------------------------------------------------------- tests
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=src/wl --cov-report=term-missing:skip-covered --cov-fail-under=85"
+# -n auto: one worker per core, each building the marts once; -n 0 runs in one process
+addopts = "-n auto --cov=src/wl --cov-report=term-missing:skip-covered --cov-fail-under=85"
 filterwarnings = ["error"]
 
 [tool.coverage.run]

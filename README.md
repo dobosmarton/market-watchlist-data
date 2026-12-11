@@ -623,6 +623,10 @@ Biome (format and lint), `tsc` in strict mode, Vitest, and the Vite build. CI al
 Docker image. Install the git hooks once with `uvx prek install`. Renovate keeps dependencies
 and the lockfile current.
 
+pytest runs on one worker per core (pytest-xdist), as most of a test's time goes into DuckDB
+planning the marts' stacked views. `just test -n 0 tests/test_x.py` runs in one process, which
+is quicker for a few tests (each worker builds the marts first).
+
 A few rules hold the design together:
 
 - Sources return typed records from `wl.models`; storage and SQL never see raw API payloads.
