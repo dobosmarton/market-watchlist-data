@@ -340,6 +340,20 @@ class Trade(_Record):
     note: str | None
 
 
+class Capital(_Record):
+    """The money the owner means for the watchlist, cash included, from the trades file."""
+
+    capital_eur: float
+
+
+@dataclass(frozen=True, slots=True)
+class Ledger:
+    """The trades file as records: every trade, and the capital when the file states it."""
+
+    trades: tuple[Trade, ...]
+    capital: Capital | None = None
+
+
 @dataclass(frozen=True)
 class DateRange:
     """Inclusive range of calendar days."""

@@ -3,6 +3,12 @@
 # it at its place by date.
 # Positions are never typed in: they are what the trades add up to. The cost of a position is
 # its average cost with fees included, and a sell takes its share of that cost out.
+
+# Optional: the money meant for the watchlist in EUR, cash included. A small bet (an emerging
+# or pre-revenue company) may cost 2% of it, and all small bets together 20%; without it the
+# limits are not checked. Keep it above the trades.
+capital_eur: 20000
+
 trades:
   - id: OR-EXAMPLE1           # unique: the broker's order id, or any label
     slug: acme                # a company on the watchlist

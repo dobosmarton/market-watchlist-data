@@ -67,10 +67,10 @@ def add(path: Path, new: Sequence[TradeEntry]) -> str | None:
 
 
 def _list_started(text: str) -> str:
-    """End the text with a newline and, in a file of comments only, open the list."""
+    """End the text with a newline and, in a file without a trades list yet, open one."""
     if not text.endswith("\n"):
         text += "\n"
-    if yaml.safe_load(text) is None:
+    if "trades" not in (yaml.safe_load(text) or {}):
         text += "trades:\n"
     return text
 

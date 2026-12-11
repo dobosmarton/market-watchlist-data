@@ -139,6 +139,12 @@ earlier trades left.
   each buy day (or the `eur_rate` you type in, if your broker gave you another one) and the
   EUR value uses the latest rate, so the EUR gain includes the currency's move.
 - Gains are price gains: dividends you received are not counted.
+- **Size.** Most small companies fail and a few pay for the rest, so a small bet (an emerging
+  or pre-revenue company, `bet` in `positions`) has a fixed small size: each may cost 2% of
+  your capital and all of them together 20%, at cost, so a winner growing past its size is
+  not over it. State the capital meant for the watchlist, cash included, as `capital_eur` in
+  `trades.yaml`; without it the sizes are not checked. `capital_pct` is a position's cost as
+  a share of it, and `positions` gives the limits and where the small bets stand (`size`).
 
 Claude reads them through `positions` and `trades`. In `signals`, every row of a company you
 hold is marked `held` and comes first, and the `position` category adds what a holding has to
@@ -355,7 +361,7 @@ like "which companies have net cash and trade below 10× EV/EBITDA?".
 | `score` | one company's score in full: each part and its reason, its own valuation history, its peers |
 | `industries` | the narrow industries, with the long-term trend and the hype reading and their evidence |
 | `track_record` | how accurate the scores have been: verdicts and parts against peers and a world index, and the own-history backtest |
-| `positions` | what you hold, from `trades.yaml`: shares, average cost, value and gain per position in its currency and in EUR, your view of it, and the total |
+| `positions` | what you hold, from `trades.yaml`: shares, average cost, value and gain per position in its currency and in EUR, your view of it, the total, and the size limits of small bets |
 | `trades` | your trades, oldest first, with the position and cost each leaves and what each sell realised |
 | `add_trade`, `add_trades`, `remove_trade` | record a buy or sell you report in `trades.yaml` (or several at once), or take one back |
 | `reconcile` | compare a broker's trades, holdings and watchlist (read through its own connector) with yours; changes nothing |
@@ -425,7 +431,8 @@ thing worth a look, computed from the stored data whenever the marts build.
   its thesis while you held it (`holding_weakened`, `holding_mixed`, `holding_strengthened`),
   a check that failed or only partly passed (`holding_check_failed`, `holding_check_partly`),
   and `holding_down` or `holding_up`, standing rows for a holding 15% below or 30% above its
-  cost;
+  cost. `small_bet_over_limit` stands for a small bet that cost more than 2% of your capital,
+  and `small_bets_over_cap` when all of them together cost more than 20%;
 - score: the decision score's verdict (see [The decision score](#the-decision-score)), `buy`
   or `sell` as a standing row; `held` tells "consider adding" from "consider buying" (for a
   small bet, "add on proof" from "start small").

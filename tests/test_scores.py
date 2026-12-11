@@ -10,6 +10,7 @@ from wl.mcp_server import industries_of, score_of, scores_of, thesis_of
 from wl.models import (
     Fact,
     IndustryBenchmark,
+    Ledger,
     ListingFigures,
     MonthlyClose,
     PriceBar,
@@ -880,7 +881,7 @@ def small_bet(store: Store, tmp_path: Path, *, view: str, cash: float) -> None:
 def bought(store: Store, watchlist: Watchlist, day: date) -> None:
     """Record our one buy of ACME, a share on `day`."""
     trade = TradeEntry(id="t", slug="acme", date=day, side="buy", shares=1, price=45)
-    store.replace_trades(to_trades([trade], watchlist))
+    store.replace_ledger(Ledger(trades=to_trades([trade], watchlist)))
 
 
 def test_a_small_bet_scoring_buy_says_start_small(loaded: Store, tmp_path: Path) -> None:
@@ -1030,7 +1031,7 @@ def test_a_holding_hears_its_verdict_as_what_to_do_with_it(
     with_industry(loaded, tmp_path)
     with_peers(loaded, 8.0, 9.0, 10.0)
     trade = TradeEntry(id="t", slug="acme", date=date(2026, 10, 26), side="buy", shares=1, price=45)
-    loaded.replace_trades(to_trades([trade], watchlist))
+    loaded.replace_ledger(Ledger(trades=to_trades([trade], watchlist)))
 
     (signal,) = loaded.query("SELECT kind, title, held FROM signals WHERE category = 'score'")
 

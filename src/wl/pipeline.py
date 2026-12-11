@@ -31,7 +31,6 @@ from wl.models import (
     PriceHistory,
     ResearchNote,
     StatementFigure,
-    Trade,
 )
 from wl.signal_sources import (
     UNCOVERED,
@@ -76,7 +75,7 @@ if TYPE_CHECKING:
     from datetime import date
 
     from wl.config import Company
-    from wl.models import FxRate
+    from wl.models import FxRate, Ledger
     from wl.settings import Settings
     from wl.sources.base import Provider
 
@@ -306,25 +305,26 @@ class BenchmarksJob:
 
 @dataclass(frozen=True, slots=True)
 class TradesJob:
-    """The owner's trades, read from one file for the whole watchlist.
+    """The owner's trades and capital, read from one file for the whole watchlist.
 
     The file is all or nothing: a file that is missing or does not load writes nothing, so
-    the store keeps the trades it had. Its report names the file's job instead of a company.
+    the store keeps the ledger it had. Its report names the file's job instead of a company.
     """
 
-    load: Callable[[Watchlist], list[Trade]]
-    write: Callable[[Sequence[Trade]], int]
+    load: Callable[[Watchlist], Ledger]
+    write: Callable[[Ledger], int]
 
     def run(self, watchlist: Watchlist) -> RunReport:
         try:
-            trades = self.load(watchlist)
+            ledger = self.load(watchlist)
         except MissingIdentifierError as exc:
             return RunReport(Job.TRADES, skipped={Job.TRADES: str(exc)})
         except ProviderError as exc:
             log.warning("refresh.failed", job=Job.TRADES, error=str(exc))
             return RunReport(Job.TRADES, failed={Job.TRADES: str(exc)})
-        rows = self.write(trades)
-        return RunReport(Job.TRADES, rows=rows, ok=sorted({trade.slug for trade in trades}))
+        rows = self.write(ledger)
+        slugs = sorted({trade.slug for trade in ledger.trades})
+        return RunReport(Job.TRADES, rows=rows, ok=slugs)
 
 
 @dataclass(frozen=True)
@@ -517,8 +517,8 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
         Job.CALENDAR: calendar,
         Job.RESEARCH: notes,
         Job.TRADES: TradesJob(
-            load=partial(trades_source.load_trades, settings.trades_path),
-            write=store.replace_trades,
+            load=partial(trades_source.load_ledger, settings.trades_path),
+            write=store.replace_ledger,
         ),
         Job.HISTORY: history,
         Job.INDUSTRIES: IndustriesJob(

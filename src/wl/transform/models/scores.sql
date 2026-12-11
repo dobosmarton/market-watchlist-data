@@ -69,8 +69,7 @@ scored AS (
         l.neutral + l.points_per_step * s.average AS score,
         r.view,
         s.slug IN (SELECT slug FROM marts.positions) AS held,
-        CASE WHEN s.ruleset IN ('emerging', 'pre_revenue') THEN 'small bet' ELSE 'position'
-            END AS bet,
+        p.bet,
         s.slug IN (SELECT slug FROM proven) AS proven,
         CASE WHEN s.ruleset = 'established' AND NOT coalesce(p.settled, FALSE)
             THEN l.unsettled_buy_from ELSE l.buy_from

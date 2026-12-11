@@ -82,6 +82,7 @@ TABLES = {
     "profit (operating, else net) or positive free cash flow in most of its last three fiscal "
     "years, else emerging with revenue of EUR 50m in the latest, else pre_revenue; strategy "
     "is the watchlist's override (set_in_watchlist) or the screen, and the score's ruleset; "
+    "bet: 'small bet' for an emerging or pre-revenue company, else 'position'; "
     "settled: a profit in each of its last three fiscal years; bank: its industry is valued "
     "on P/E, so its debt and cash flows are left alone; with the figures behind it and "
     "funding's burns_cash",
@@ -206,7 +207,11 @@ TABLES = {
     "positions": "one row per company we hold shares of (from our trades): shares, avg_cost, "
     "cost, price, value, gain and gain_pct in the trading currency (ccy); cost_eur, value_eur, "
     "gain_eur and gain_eur_pct in EUR (cost at each buy day's rate); weight_pct of all open "
-    "positions; realised gains of sells so far",
+    "positions; bet (profile's) and capital_pct, cost_eur as a share of the capital stated in "
+    "trades.yaml (null without one); realised gains of sells so far",
+    "size_limits": "one row: the size rule for small bets, as shares of the capital in "
+    "trades.yaml (capital_eur) at cost: small_bet_limit_pct for one, small_bets_limit_pct for "
+    "all together; and small_bets, small_bets_cost_eur and small_bets_pct, where they stand",
     "trades": "one row per trade of ours, oldest first by seq: side, shares, price, fee, the "
     "eur_rate of its day, and after it shares_after, cost_basis and cost_basis_eur (average "
     "cost, fees in); a sell has realised and realised_eur",
@@ -410,7 +415,12 @@ def positions_of(store: Store, today: date) -> Row:
         "(SELECT CASE WHEN count(*) FILTER (WHERE side = 'sell') = 0 THEN 0.0 "
         "ELSE sum(realised_eur) END FROM trades) AS realised_eur FROM positions"
     )
-    return {"positions": [_cleaned(row) for row in rows], "total_eur": _cleaned(total)}
+    (size,) = store.query("SELECT * FROM size_limits")
+    return {
+        "positions": [_cleaned(row) for row in rows],
+        "total_eur": _cleaned(total),
+        "size": _cleaned(size),
+    }
 
 
 def scores_of(store: Store) -> list[Row]:
@@ -910,7 +920,9 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         its last review) and position (from our trades: holding_strengthened, holding_weakened
         or holding_mixed when a review moved the thesis of a company we held, holding_check_*
         when one of its checks failed or only partly passed, holding_down and holding_up for a
-        holding 15% below or 30% above its cost) and score (the decision score's verdict, buy
+        holding 15% below or 30% above its cost, small_bet_over_limit for a small bet costing
+        more than its share of the capital and small_bets_over_cap when all of them together
+        do, see `positions`) and score (the decision score's verdict, buy
         or sell, or research for a company that would score buy once a research round forms
         our view, as a standing row; see `scores`). url links the filing, announcement or
         source.
@@ -1050,10 +1062,15 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         gain_pct in the trading currency (ccy), and cost_eur, value_eur, gain_eur and
         gain_eur_pct in EUR, where the cost uses each buy day's rate and the value today's, so
         the EUR gain includes the currency's move. weight_pct is its share of all positions,
-        realised the gains of sells so far. view, open_checks and next_results come from the
-        research notes and the calendar. Gains are price gains: dividends are not counted.
+        realised the gains of sells so far. bet says whether it is a small bet (an emerging or
+        pre-revenue company) or a position, and capital_pct what it cost as a share of the
+        capital in trades.yaml. view, open_checks and next_results come from the research
+        notes and the calendar. Gains are price gains: dividends are not counted.
         total_eur sums the open positions; its realised_eur covers every sell, closed
-        positions included. For the trades behind a position: `trades`.
+        positions included. size gives the size rule beside them: one small bet may cost
+        small_bet_limit_pct of the capital and all of them together small_bets_limit_pct,
+        and small_bets_pct is where they stand (null without capital_eur in trades.yaml).
+        For the trades behind a position: `trades`.
         """
         today = datetime.now(UTC).date()
         return read(lambda store: positions_of(store, today))

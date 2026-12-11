@@ -2,7 +2,8 @@
 
 The file is ``trades.yaml`` (gitignored); ``trades.example.yaml`` shows the format. Positions
 are never typed in: they are what the trades add up to, worked out in ``marts.trades`` and
-``marts.positions``.
+``marts.positions``. The file may also state the capital meant for the watchlist, which the
+size limits of small bets are shares of (``marts.size_limits``).
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from wl.models import Trade, TradeSide
+from wl.models import Capital, Ledger, Trade, TradeSide
 from wl.sources.base import MissingIdentifierError, ProviderError
 
 if TYPE_CHECKING:
@@ -59,6 +60,7 @@ class NewTrade(_TradeTerms):
 class _File(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    capital_eur: float | None = Field(default=None, gt=0)
     trades: tuple[TradeEntry, ...] = ()
 
     @field_validator("trades", mode="before")
@@ -81,14 +83,18 @@ class _File(BaseModel):
 
 
 def parse_entries(text: str) -> tuple[TradeEntry, ...]:
-    """Read the file's text; raises ``ValueError`` (pydantic's or YAML's) for a bad file."""
+    """Read the file's trades; raises ``ValueError`` (pydantic's or YAML's) for a bad file."""
+    return _parse(text).trades
+
+
+def _parse(text: str) -> _File:
     try:
-        return _File.model_validate(yaml.safe_load(text) or {}).trades
+        return _File.model_validate(yaml.safe_load(text) or {})
     except yaml.YAMLError as exc:
         raise ValueError(str(exc)) from exc
 
 
-def to_trades(entries: Sequence[TradeEntry], watchlist: Watchlist) -> list[Trade]:
+def to_trades(entries: Sequence[TradeEntry], watchlist: Watchlist) -> tuple[Trade, ...]:
     """Turn file entries into records, each in its company's listing currency.
 
     Raises ``ValueError`` for a company that is not on the watchlist and for a sell of more
@@ -97,22 +103,25 @@ def to_trades(entries: Sequence[TradeEntry], watchlist: Watchlist) -> list[Trade
     currency = {company.slug: company.listing.ccy for company in watchlist.companies}
     _check_listed(entries, currency.keys())
     _check_never_oversold(entries)
-    return [
+    return tuple(
         Trade(seq=seq, ccy=currency[entry.slug], **entry.model_dump())
         for seq, entry in enumerate(entries)
-    ]
+    )
 
 
-def load_trades(path: Path, watchlist: Watchlist) -> list[Trade]:
-    """Read every trade in the file: a skip without a file, a failure for a bad one."""
+def load_ledger(path: Path, watchlist: Watchlist) -> Ledger:
+    """Read the file's trades and capital: a skip without a file, a failure for a bad one."""
     if not path.exists():
         msg = f"no {path} (see trades.example.yaml)"
         raise MissingIdentifierError(msg)
     try:
-        return to_trades(parse_entries(path.read_text(encoding="utf-8")), watchlist)
+        file = _parse(path.read_text(encoding="utf-8"))
+        trades = to_trades(file.trades, watchlist)
     except ValueError as exc:  # pydantic's ValidationError is one too
         msg = f"{path}: {exc}"
         raise ProviderError(msg) from exc
+    capital = None if file.capital_eur is None else Capital(capital_eur=file.capital_eur)
+    return Ledger(trades=trades, capital=capital)
 
 
 def _check_listed(entries: Sequence[TradeEntry], listed: Collection[str]) -> None:

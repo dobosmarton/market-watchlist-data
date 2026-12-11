@@ -11,7 +11,8 @@ MODEL (
 -- announcements of Oslo Børs (NewsWeb) and Nasdaq Nordic, the results calendar, our own
 -- research notes (research/<slug>.yaml), our own trades (trades.yaml) and the decision score.
 -- held marks every row of a company we hold shares of; the position rows say what a holding
--- has to decide on, and the score rows say which companies to consider buying or selling.
+-- has to decide on, a small bet bought past its size limits among them (marts.size_limits),
+-- and the score rows say which companies to consider buying or selling.
 -- Calendar rows and checks can lie ahead of today; the `signals` tool shows the next weeks.
 WITH limits AS (
     SELECT
@@ -192,6 +193,14 @@ held_on AS (
         UNION
         SELECT slug, judged FROM main.raw_checks WHERE judged IS NOT NULL
     ) AS r
+),
+-- the small bet traded last: the one that took the small bets past their cap
+newest_small_bet AS (
+    SELECT slug, last_trade
+    FROM marts.positions
+    WHERE bet = 'small bet'
+    ORDER BY last_trade DESC, slug
+    LIMIT 1
 ),
 found AS (
     SELECT
@@ -538,6 +547,30 @@ found AS (
     FROM marts.positions AS o
     CROSS JOIN limits AS l
     WHERE o.gain_pct <= l.holding_down_limit OR o.gain_pct >= l.holding_up_limit
+
+    UNION ALL
+    SELECT
+        o.slug, o.last_trade, 'position', 'small_bet_over_limit',
+        printf(
+            'A small bet costing %.1f%% of the capital, above the %.0f%% limit for one',
+            o.capital_pct, z.small_bet_limit_pct
+        ),
+        o.capital_pct, TRUE, 'trades', NULL
+    FROM marts.positions AS o
+    CROSS JOIN marts.size_limits AS z
+    WHERE o.bet = 'small bet' AND o.capital_pct > z.small_bet_limit_pct
+
+    UNION ALL
+    SELECT
+        n.slug, n.last_trade, 'position', 'small_bets_over_cap',
+        printf(
+            'Small bets together costing %.1f%% of the capital (%d of them), above the %.0f%% cap',
+            z.small_bets_pct, z.small_bets, z.small_bets_limit_pct
+        ),
+        z.small_bets_pct, TRUE, 'trades', NULL
+    FROM newest_small_bet AS n
+    CROSS JOIN marts.size_limits AS z
+    WHERE z.small_bets_pct > z.small_bets_limit_pct
 
     UNION ALL
     -- the decision score's verdict, for the companies it says to act on, and the ones that

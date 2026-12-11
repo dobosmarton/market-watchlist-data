@@ -38,7 +38,9 @@
 - Trades (`trades.yaml`, gitignored; `trades.example.yaml` documents the format and a test
   loads it) are the owner's own buys and sells, read whole by `Job.TRADES`. Positions are
   derived in `marts.trades` and `marts.positions` (average cost, fees in; EUR at each trade
-  day's rate), never stored. The file is written only by `wl.trades_file`, through
+  day's rate), never stored. The file may state `capital_eur` (stored in `raw_capital` with
+  the trades); a small bet's size limits are shares of it at cost, in `marts.size_limits`,
+  and `marts.profile`'s `bet` says which companies are small bets. The file is written only by `wl.trades_file`, through
   `live.add_trades` (each trade at its place by date, all or none) and `live.remove_trade`.
   `signals` marks rows of held companies (`held`).
 - A broker's records reach the project only as the generic records of `wl.reconcile`

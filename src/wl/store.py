@@ -30,13 +30,13 @@ if TYPE_CHECKING:
         IndustryBenchmark,
         IndustryFile,
         InsiderTrade,
+        Ledger,
         ListingFigures,
         MarketClose,
         PriceBar,
         PriceHistory,
         ResearchNote,
         StatementFigure,
-        Trade,
     )
     from wl.settings import Settings
 
@@ -115,6 +115,9 @@ CREATE TABLE IF NOT EXISTS raw_trades (
     id VARCHAR PRIMARY KEY, seq INTEGER NOT NULL, slug VARCHAR NOT NULL, date DATE NOT NULL,
     side VARCHAR NOT NULL, shares DOUBLE NOT NULL, price DOUBLE NOT NULL, ccy VARCHAR NOT NULL,
     fee DOUBLE NOT NULL, eur_rate DOUBLE, note VARCHAR, fetched_at TIMESTAMP NOT NULL
+);
+CREATE TABLE IF NOT EXISTS raw_capital (
+    capital_eur DOUBLE NOT NULL, fetched_at TIMESTAMP NOT NULL
 );
 CREATE TABLE IF NOT EXISTS raw_industries (
     key VARCHAR PRIMARY KEY, name VARCHAR NOT NULL, region VARCHAR NOT NULL,
@@ -414,11 +417,14 @@ class Store:
         )
         return {str(row["region"]): cast("date | None", row["fetched"]) for row in rows}
 
-    def replace_trades(self, trades: Sequence[Trade]) -> int:
-        """Replace the whole ledger with the file's trades."""
+    def replace_ledger(self, ledger: Ledger) -> int:
+        """Replace the whole ledger with the file's trades and its capital (none unstated)."""
+        stated = [] if ledger.capital is None else [ledger.capital]
         with self._transaction():
             self._con.execute("DELETE FROM raw_trades")
-            return self._write("INSERT INTO raw_trades", trades)
+            self._con.execute("DELETE FROM raw_capital")
+            self._write("INSERT INTO raw_capital", stated)
+            return self._write("INSERT INTO raw_trades", ledger.trades)
 
     def delete_company(self, slug: str) -> None:
         """Drop a company's data (it left the watchlist, or its add was undone)."""

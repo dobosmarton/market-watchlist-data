@@ -18,11 +18,11 @@ from wl.mcp_server import (
     thesis_of,
     trades_of,
 )
-from wl.models import CalendarEvent, FxRate, Trade
+from wl.models import CalendarEvent, Capital, FxRate, Ledger
 from wl.pipeline import TradesJob
 from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.sources.research import parse_note
-from wl.sources.trades import NewTrade, TradeEntry, load_trades, parse_entries, to_trades
+from wl.sources.trades import NewTrade, TradeEntry, load_ledger, parse_entries, to_trades
 from wl.store import Store
 
 if TYPE_CHECKING:
@@ -53,7 +53,12 @@ def entries(*trades: dict[str, object]) -> list[TradeEntry]:
 
 
 def hold(store: Store, watchlist: Watchlist, *trades: dict[str, object]) -> None:
-    store.replace_trades(to_trades(entries(*trades), watchlist))
+    store.replace_ledger(Ledger(trades=to_trades(entries(*trades), watchlist)))
+
+
+def load_example(store: Store, watchlist: Watchlist) -> None:
+    """Load the example file: buy 10 at 45, sell 4 at 50, a fee of 1 each; capital 20,000."""
+    store.replace_ledger(load_ledger(EXAMPLE, watchlist))
 
 
 def write_trades(path: Path, *trades: dict[str, object]) -> Path:
@@ -88,7 +93,9 @@ def rows(value: object) -> list[Row]:
 
 # ---------------------------------------------------------------- the file
 def test_the_example_file_loads(watchlist: Watchlist) -> None:
-    buy, sell = load_trades(EXAMPLE, watchlist)
+    example = load_ledger(EXAMPLE, watchlist)
+    assert example.capital == Capital(capital_eur=20_000)
+    buy, sell = example.trades
     assert (buy.id, buy.seq, buy.side, buy.shares, buy.price, buy.fee) == (
         "OR-EXAMPLE1", 0, "buy", 10, 45.0, 1.0,
     )  # fmt: skip
@@ -118,26 +125,46 @@ def test_a_bad_file_names_its_path_and_the_problem(
 ) -> None:
     path = write_trades(tmp_path / "trades.yaml", *trades)
     with pytest.raises(ProviderError, match=error) as raised:
-        load_trades(path, watchlist)
+        load_ledger(path, watchlist)
     assert str(path) in str(raised.value)
+
+
+def test_a_capital_of_nothing_is_refused(tmp_path: Path, watchlist: Watchlist) -> None:
+    path = tmp_path / "trades.yaml"
+    path.write_text("capital_eur: 0\ntrades:\n")
+    with pytest.raises(ProviderError, match="capital_eur\n  Input should be greater than 0"):
+        load_ledger(path, watchlist)
 
 
 def test_no_file_is_a_skip_that_names_the_example(tmp_path: Path, watchlist: Watchlist) -> None:
     with pytest.raises(MissingIdentifierError, match=r"trades\.example\.yaml"):
-        load_trades(tmp_path / "trades.yaml", watchlist)
+        load_ledger(tmp_path / "trades.yaml", watchlist)
+
+
+def test_the_capital_is_stored_with_the_trades_and_goes_with_them(
+    tmp_path: Path, watchlist: Watchlist, loaded: Store
+) -> None:
+    path = tmp_path / "trades.yaml"
+    job = TradesJob(load=lambda listed: load_ledger(path, listed), write=loaded.replace_ledger)
+    path.write_text("capital_eur: 15000\n")
+    job.run(watchlist)
+    assert loaded.query("SELECT capital_eur FROM main.raw_capital") == [{"capital_eur": 15_000}]
+    path.write_text("trades:\n")
+    job.run(watchlist)
+    assert loaded.query("SELECT capital_eur FROM main.raw_capital") == []
 
 
 def test_an_empty_file_has_no_trades(tmp_path: Path, watchlist: Watchlist) -> None:
     path = tmp_path / "trades.yaml"
     path.write_text("# nothing yet\ntrades:\n")
-    assert load_trades(path, watchlist) == []
+    assert load_ledger(path, watchlist) == Ledger(trades=())
 
 
 def test_the_job_reports_ok_skipped_and_failed(
     tmp_path: Path, watchlist: Watchlist, loaded: Store
 ) -> None:
     path = tmp_path / "trades.yaml"
-    job = TradesJob(load=lambda listed: load_trades(path, listed), write=loaded.replace_trades)
+    job = TradesJob(load=lambda listed: load_ledger(path, listed), write=loaded.replace_ledger)
     assert job.run(watchlist).lines() == [
         "trades: 0 rows, 0 ok, 1 skipped",
         f"  skipped trades: no {path} (see trades.example.yaml)",
@@ -181,7 +208,7 @@ def test_fees_are_part_of_the_cost_and_come_off_the_proceeds(
     loaded.upsert_fx(
         [FxRate(date=date(2026, 10, 26), base="EUR", quote="USD", rate=1.25, source="t")]
     )
-    loaded.replace_trades(load_trades(EXAMPLE, watchlist))  # buy 10 at 45, sell 4 at 50; fee 1
+    load_example(loaded, watchlist)
     assert ledger(loaded) == [(1, 10.0, 451.0, None), (1, 6.0, 270.6, 18.6)]
     held = position(loaded)
     assert (held["shares"], held["ccy"], held["price"], held["price_date"]) == (
@@ -198,7 +225,7 @@ def test_eur_amounts_use_the_rate_of_each_trade_day(loaded: Store, watchlist: Wa
         [FxRate(date=date(2026, 10, 23), base="EUR", quote="USD", rate=1.25, source="t")]
     )
     # the buy is on a Monday: Friday's rate applies; the sell has its own day's rate (1.1)
-    loaded.replace_trades(load_trades(EXAMPLE, watchlist))
+    load_example(loaded, watchlist)
     buy, sell = loaded.query("SELECT * FROM trades ORDER BY seq")
     assert (buy["eur_rate"], sell["eur_rate"]) == (1.25, 1.1)
     assert buy["cost_basis_eur"] == pytest.approx(451 / 1.25)
@@ -212,15 +239,12 @@ def test_eur_amounts_use_the_rate_of_each_trade_day(loaded: Store, watchlist: Wa
 
 
 def test_a_typed_rate_wins_and_euro_trades_need_none(loaded: Store, watchlist: Watchlist) -> None:
-    loaded.replace_trades(
-        to_trades(
-            entries(
-                entry("a", "2026-10-27", "buy", 1, 44, eur_rate=1.2),
-                entry("b", "2026-10-27", "buy", 1, 10, slug="euro-co"),
-                entry("c", "2026-10-27", "buy", 1, 44),
-            ),
-            watchlist,
-        )
+    hold(
+        loaded,
+        watchlist,
+        entry("a", "2026-10-27", "buy", 1, 44, eur_rate=1.2),
+        entry("b", "2026-10-27", "buy", 1, 10, slug="euro-co"),
+        entry("c", "2026-10-27", "buy", 1, 44),
     )
     typed, euro, ecb = loaded.query("SELECT eur_rate, cost_basis_eur FROM trades ORDER BY seq")
     assert (typed["eur_rate"], euro["eur_rate"], ecb["eur_rate"]) == (1.2, 1.0, 1.1)
@@ -312,7 +336,7 @@ def test_positions_tool_lists_holdings_with_our_view_and_a_total(
 ) -> None:
     assert positions_of(loaded, TODAY)["positions"] == []
     loaded.replace_research("acme", [parse_note("acme", ROOT / "research.example" / "acme.yaml")])
-    loaded.replace_trades(load_trades(EXAMPLE, watchlist))
+    load_example(loaded, watchlist)
     result = positions_of(loaded, TODAY)
     (held,) = rows(result["positions"])
     assert (held["slug"], held["shares"], held["view"], held["open_checks"]) == (
@@ -326,7 +350,7 @@ def test_positions_tool_lists_holdings_with_our_view_and_a_total(
 
 
 def test_trades_tool_lists_the_ledger(loaded: Store, watchlist: Watchlist) -> None:
-    loaded.replace_trades(load_trades(EXAMPLE, watchlist))
+    load_example(loaded, watchlist)
     buy, sell = trades_of(loaded, "acme")
     assert (buy["id"], buy["shares_after"], buy["realised"]) == ("OR-EXAMPLE1", 10.0, None)
     assert (sell["id"], sell["shares_after"], sell["realised"]) == ("OR-EXAMPLE2", 6.0, 18.6)
@@ -406,6 +430,17 @@ def test_a_trade_older_than_all_goes_first_and_keeps_the_files_comments(
     text = path.read_text()
     assert text.startswith(EXAMPLE.read_text().split("trades:\n")[0] + "trades:\n  - id: OR-0\n")
     assert text.count("#") == EXAMPLE.read_text().count("#")
+
+
+def test_a_file_with_only_the_capital_gets_its_trades_list_opened(
+    tmp_path: Path, watchlist: Watchlist
+) -> None:
+    path = tmp_path / "trades.yaml"
+    path.write_text("# ours\ncapital_eur: 15000\n")
+    (first,) = entries(entry("OR-1", "2026-10-26", "buy", 1, 40))
+    trades_file.add(path, [first])
+    assert path.read_text().startswith("# ours\ncapital_eur: 15000\ntrades:\n  - id: OR-1\n")
+    assert load_ledger(path, watchlist).capital == Capital(capital_eur=15_000)
 
 
 def test_remove_takes_one_trade_out_and_restore_puts_it_back(tmp_path: Path) -> None:
@@ -522,11 +557,11 @@ def test_several_trades_reload_the_file_once(
 ) -> None:
     loads: list[Path] = []
 
-    def counted(path: Path, watchlist: Watchlist) -> list[Trade]:
+    def counted(path: Path, watchlist: Watchlist) -> Ledger:
         loads.append(path)
-        return load_trades(path, watchlist)
+        return load_ledger(path, watchlist)
 
-    monkeypatch.setattr(pipeline.trades_source, "load_trades", counted)
+    monkeypatch.setattr(pipeline.trades_source, "load_ledger", counted)
     batch = [bought(date="2026-11-02"), bought(date="2026-11-01", shares=1), bought(shares=3)]
     filed = live.add_trades(listed, batch, TODAY)
     assert filed.trade_ids == ("acme-20261102-1", "acme-20261101-1", "acme-20261118-1")
@@ -564,13 +599,13 @@ def test_a_file_that_stops_loading_is_put_back(
     live.add_trade(listed, bought(id="OR-1"), TODAY)
     before = listed.trades_path.read_text()
 
-    def broken(path: Path, watchlist: Watchlist) -> list[Trade]:
+    def broken(path: Path, watchlist: Watchlist) -> Ledger:
         if "OR-2" in path.read_text():
             msg = "cannot read it"
             raise ProviderError(msg)
-        return load_trades(path, watchlist)
+        return load_ledger(path, watchlist)
 
-    monkeypatch.setattr(pipeline.trades_source, "load_trades", broken)
+    monkeypatch.setattr(pipeline.trades_source, "load_ledger", broken)
     with pytest.raises(live.ChangeRefusedError, match="cannot read it"):
         live.add_trade(listed, bought(id="OR-2"), TODAY)
     assert listed.trades_path.read_text() == before

@@ -225,6 +225,10 @@
     eur_rate: DOUBLE
     note: VARCHAR
     fetched_at: TIMESTAMP
+- name: main.raw_capital
+  columns:
+    capital_eur: DOUBLE
+    fetched_at: TIMESTAMP
 - name: main.companies
   columns:
     slug: VARCHAR
