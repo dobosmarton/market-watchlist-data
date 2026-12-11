@@ -20,7 +20,7 @@ from wl.sources.research import parse_note
 from wl.store import Store
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
 # SQLMesh and its dependencies raise deprecation warnings while importing; warnings are errors
 # in the tests, so import it once here with them silenced. Warnings at run time still fail.
@@ -253,7 +253,7 @@ def acme_facts(*, without: str | None = None) -> list[Fact]:
 LATEST_YEAR = 2024  # ACME's latest fiscal year, as acme_facts gives it
 
 
-def per_year(tag: str, values: list[float], *, unit: str = "USD") -> list[Fact]:
+def per_year(tag: str, values: Sequence[float], *, unit: str = "USD") -> list[Fact]:
     """One flow fact a fiscal year of ACME's, oldest first, the last for its latest year."""
     first = LATEST_YEAR - len(values) + 1
     return [
@@ -268,6 +268,25 @@ def year_ends(tag: str, values: list[float]) -> list[Fact]:
     return [
         us_fact(tag, value, start=None, end=date(year, 12, 31))
         for year, value in enumerate(values, start=first)
+    ]
+
+
+def growing_years(
+    *,
+    revenue: Sequence[float],
+    op_income: Sequence[float] = (-1e8, -1e8),
+    fcf: Sequence[float] = (-1e8, -1e8),
+) -> list[Fact]:
+    """ACME's fiscal 2023 and 2024 growing at a loss, at a 60% gross margin and with no capex.
+
+    fcf is the operating cash flow, which is free cash flow as nothing goes to capex.
+    """
+    return [
+        *per_year("Revenues", revenue),
+        *per_year("GrossProfit", [0.6 * value for value in revenue]),
+        *per_year("OperatingIncomeLoss", op_income),
+        *per_year("NetCashProvidedByUsedInOperatingActivities", fcf),
+        *per_year("PaymentsToAcquirePropertyPlantAndEquipment", [0.0] * len(revenue)),
     ]
 
 

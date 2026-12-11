@@ -6,7 +6,8 @@ MODEL (
 -- The decision score's parts, one row per company and part, each scored from -2 (against
 -- buying) to +2 (for buying) with the reason in words. Every comparison is with something
 -- that belongs to the company: our own research, its own past and figures, its own industry.
---   thesis      our view (research notes) and the record of its checks
+--   thesis      our view (research notes) and the record of its checks, which a
+--               pre-revenue company's progress part holds instead
 --   history     today's multiple against the company's own monthly history (at least
 --               min_history_months); a cyclical industry uses the cycle-adjusted multiple
 --   peers       the same multiple against its industry's peer median, or the aggregated
@@ -18,9 +19,14 @@ MODEL (
 --   strength    how safe its balance sheet is (marts.strength): its debt (the worse of net
 --               debt over EBITDA and interest cover) and its share count over three years,
 --               averaged; a bank on its share count alone
+--   progress    how far it moved toward paying its own way over its latest fiscal year
+--               (marts.progress), on fixed thresholds: revenue growth, the change in gross
+--               margin, how much of the revenue added reached operating profit and the change
+--               in its cash burn, averaged; for a pre-revenue company, whose milestones are
+--               its progress, the record of its checks at full strength
 --   funding     how many years its cash lasts at its own burn (marts.funding), for a
 --               company that burns cash: under two years counts against, more counts for,
---               up to funding_cap (a long runway is no reason to buy)
+--               up to funding_cap (a long runway is no reason to buy); never a bank's
 --   dilution    how fast its share count grows (marts.dilution: the faster of the last year
 --               and the yearly rate over three): dilution_neutral_pct a year scores 0, each
 --               dilution_step_pct more a point against, up to dilution_cap for a flat count
@@ -59,13 +65,19 @@ WITH limits AS (
         4.0 AS cover_neutral,       -- operating profit over interest scoring 0
         1.5 AS cover_step,          -- turns of interest per score point
         3.0 AS share_step_pct,      -- % a year the share count grows per point against
+        20.0 AS growth_neutral_pct, -- % revenue growth over the latest fiscal year scoring 0
+        20.0 AS growth_step_pct,    -- % of growth per score point
+        5.0 AS margin_change_step_pts, -- points of gross margin gained per score point
+        0.25 AS incremental_step,   -- operating profit per unit of revenue added, per point
+        25.0 AS burn_step_pct,      -- % the cash burn falls per score point
         -- the most a warning counts for: high cash conversion, low debt, a high cover and
         -- buybacks show a danger is absent, which is no reason to buy
         1.0 AS warning_cap,
         -- raise it when what a part's points mean changes (a step, a cap, a mapping), so the
         -- track record can tell logged scores on different scales apart. 2: peers on a log
-        -- scale, history and peers capped at 0 while quality is negative
-        2 AS scale_version
+        -- scale, history and peers capped at 0 while quality is negative. 3: a pre-revenue
+        -- company's checks leave its thesis part for its progress part
+        3 AS scale_version
 ),
 
 -- the scales: how many points each reading is worth
@@ -103,16 +115,37 @@ industry AS (
     JOIN main.raw_industries AS i ON i.key = m.industry
 ),
 
--- ---------------------------------------------------------------- thesis
-checked AS (
+-- a bank (its industry valued on P/E) lives on its debt and its cash flows are its trade: it
+-- is judged on its return on equity and its share count alone, and has no burn to fund
+banks AS (SELECT slug FROM industry WHERE metric = 'pe'),
+
+-- ---------------------------------------------------------------- the ruleset
+-- which ruleset scores a company (weights in marts.score_weights): its strategy, as
+-- marts.profile screens it from its figures or the owner sets it, and established for a
+-- company with no fiscal year on file yet. A pre-revenue company's progress is the record of
+-- its checks, which leave its thesis part.
+ruleset_of AS (
     SELECT
         slug,
-        count(*) FILTER (WHERE status = 'passed') AS passed,
-        count(*) FILTER (WHERE status = 'partly') AS partly,
-        count(*) FILTER (WHERE status = 'failed') AS failed,
-        count(*) FILTER (WHERE status IN ('passed', 'partly', 'failed')) AS judged
-    FROM main.raw_checks
-    GROUP BY slug
+        coalesce(strategy, 'established') AS ruleset,
+        coalesce(strategy = 'pre_revenue', FALSE) AS progress_from_checks
+    FROM marts.profile
+),
+
+-- ---------------------------------------------------------------- thesis
+-- record: the checks judged, from -1 (all failed) to +1 (all passed), partly counting half
+checked AS (
+    SELECT *, CASE WHEN judged > 0 THEN (passed + 0.5 * partly - failed) / judged END AS record
+    FROM (
+        SELECT
+            slug,
+            count(*) FILTER (WHERE status = 'passed') AS passed,
+            count(*) FILTER (WHERE status = 'partly') AS partly,
+            count(*) FILTER (WHERE status = 'failed') AS failed,
+            count(*) FILTER (WHERE status IN ('passed', 'partly', 'failed')) AS judged
+        FROM main.raw_checks
+        GROUP BY slug
+    )
 ),
 
 thesis AS (
@@ -120,20 +153,22 @@ thesis AS (
         r.slug, 'thesis' AS part, NULL AS metric,
         greatest(-l.score_cap, least(l.score_cap,
             coalesce(v.points, 0.0)
-            + CASE WHEN k.judged > 0
-                THEN l.checks_strength * (k.passed + 0.5 * k.partly - k.failed) / k.judged
-                ELSE 0.0 END
+            + CASE WHEN o.progress_from_checks THEN 0.0
+                ELSE coalesce(l.checks_strength * k.record, 0.0) END
         )) AS score,
         CASE r.view
             WHEN 'open' THEN 'No research round has moved our view yet'
             ELSE printf('Our view is %s since %s', r.view, strftime(r.view_since, '%-d %b %Y'))
         END
-        || CASE WHEN k.judged > 0
-            THEN printf('; of the checks judged, %d passed, %d partly and %d failed',
-                k.passed, k.partly, k.failed)
-            ELSE '; no check has been judged yet' END
+        || CASE
+            WHEN o.progress_from_checks THEN ''
+            WHEN k.judged > 0 THEN printf('; of the checks judged, %d passed, %d partly and '
+                || '%d failed', k.passed, k.partly, k.failed)
+            ELSE '; no check has been judged yet'
+        END
         || '.' AS reason
     FROM marts.research AS r
+    JOIN ruleset_of AS o USING (slug)
     CROSS JOIN limits AS l
     LEFT JOIN view_points AS v USING (view)
     LEFT JOIN checked AS k USING (slug)
@@ -251,7 +286,7 @@ funding AS (
             strftime(f.period_end, '%-d %b %Y')) AS reason
     FROM marts.funding AS f
     CROSS JOIN limits AS l
-    WHERE f.burns_cash AND isfinite(f.runway_years)
+    WHERE f.burns_cash AND isfinite(f.runway_years) AND f.slug NOT IN (SELECT slug FROM banks)
 ),
 
 -- ---------------------------------------------------------------- dilution
@@ -276,14 +311,19 @@ dilution AS (
     WHERE isfinite(d.growth_pct)
 ),
 
--- ---------------------------------------------------------------- quality and strength
--- a bank (its industry valued on P/E) lives on its debt and its cash flows are its trade, so
--- it is judged on its return on equity and its share count alone
-banks AS (SELECT slug FROM industry WHERE metric = 'pe'),
+-- ---------------------------------------------------------------- quality, strength, progress
+-- a company's progress from its figures, unless it is pre-revenue (its checks instead)
+measured_progress AS (
+    SELECT p.*
+    FROM marts.progress AS p
+    JOIN ruleset_of AS o USING (slug)
+    WHERE NOT o.progress_from_checks
+),
 
--- each input of the two parts with its scale: direction 1 when more is better, -1 when less
--- is; cap the most it counts for; applies_to all companies, banks or the others. Rows of one
--- input are alternatives (return) or measures of one danger (debt), shown in position order.
+-- each input of the measured parts with its scale: direction 1 when more is better, -1 when
+-- less is; cap the most it counts for; applies_to all companies, banks or the others. Rows of
+-- one input are alternatives (return) or measures of one danger (debt), shown in position
+-- order.
 inputs AS (
     SELECT
         q.slug, 'quality' AS part, 'return' AS input, 1 AS position, 'others' AS applies_to,
@@ -349,6 +389,40 @@ inputs AS (
         l.share_step_pct, l.warning_cap,
         printf('share count %+.1f%% a year over three years', s.share_growth_3y_pct)
     FROM marts.strength AS s CROSS JOIN limits AS l
+
+    UNION ALL
+    SELECT
+        p.slug, 'progress', 'growth', 1, 'all', p.revenue_growth_pct, 1, l.growth_neutral_pct,
+        l.growth_step_pct, l.score_cap,
+        printf('revenue %+.0f%% in fiscal %d', p.revenue_growth_pct, p.fiscal_year)
+    FROM measured_progress AS p CROSS JOIN limits AS l
+
+    UNION ALL
+    SELECT
+        p.slug, 'progress', 'gross_margin', 2, 'all', p.gross_margin_change_pts, 1, 0.0,
+        l.margin_change_step_pts, l.score_cap,
+        printf('gross margin %+.1f points to %.0f%%', p.gross_margin_change_pts,
+            p.gross_margin_pct)
+    FROM measured_progress AS p CROSS JOIN limits AS l
+
+    UNION ALL
+    SELECT
+        p.slug, 'progress', 'leverage', 3, 'all', p.incremental_margin, 1, 0.0,
+        l.incremental_step, l.score_cap,
+        printf('operating profit %+.2f for each unit of revenue added', p.incremental_margin)
+    FROM measured_progress AS p CROSS JOIN limits AS l
+
+    UNION ALL
+    SELECT
+        p.slug, 'progress', 'burn', 4, 'all', p.burn_change_pct, -1, 0.0, l.burn_step_pct,
+        l.score_cap,
+        CASE
+            WHEN p.fcf > 0 THEN 'free cash flow turned positive'
+            ELSE printf('cash burn %s %.0f%%',
+                CASE WHEN p.burn_change_pct < 0 THEN 'down' ELSE 'up' END,
+                abs(p.burn_change_pct))
+        END
+    FROM measured_progress AS p CROSS JOIN limits AS l
 ),
 
 -- each input graded; a NULL figure drops out, as does a NaN, while an infinite one (debt and
@@ -372,33 +446,30 @@ graded AS (
 
 -- each part is the average of its graded inputs. Cash conversion and free cash flow refine a
 -- return: on their own they make no quality part, as high conversion only rules out a danger.
-quality_and_strength AS (
+measured AS (
     SELECT
         slug, part, NULL AS metric,
         avg(score) AS score,
-        CASE part WHEN 'quality' THEN 'Quality: ' ELSE 'Strength: ' END
+        CASE part WHEN 'quality' THEN 'Quality: ' WHEN 'strength' THEN 'Strength: '
+            ELSE 'Progress: ' END
         || string_agg(text, '; ' ORDER BY position) || '.' AS reason
     FROM graded
     GROUP BY slug, part
-    HAVING part = 'strength' OR bool_or(input = 'return')
+    HAVING part <> 'quality' OR bool_or(input = 'return')
 ),
 
--- ---------------------------------------------------------------- the ruleset
--- which ruleset scores a company (weights in marts.score_weights): early_stage when its
--- industry is valued on price to net cash; cash_burning when it burns cash and its industry
--- is not valued on P/E (a bank's operating cash flow says nothing of its funding); else
--- established
-ruleset_of AS (
+-- a pre-revenue company's progress: the record of its checks, its milestones, at full
+-- strength
+checks_progress AS (
     SELECT
-        c.slug,
-        CASE
-            WHEN i.metric = 'price_cash' THEN 'early_stage'
-            WHEN f.burns_cash AND coalesce(i.metric, '') <> 'pe' THEN 'cash_burning'
-            ELSE 'established'
-        END AS ruleset
-    FROM main.companies AS c
-    LEFT JOIN industry AS i USING (slug)
-    LEFT JOIN marts.funding AS f USING (slug)
+        k.slug, 'progress' AS part, NULL AS metric,
+        l.score_cap * k.record AS score,
+        printf('Progress: of the checks judged, %d passed, %d partly and %d failed.',
+            k.passed, k.partly, k.failed) AS reason
+    FROM checked AS k
+    JOIN ruleset_of AS o USING (slug)
+    CROSS JOIN limits AS l
+    WHERE o.progress_from_checks AND k.judged > 0
 ),
 
 parts AS (
@@ -407,7 +478,8 @@ parts AS (
     UNION ALL SELECT * FROM peers
     UNION ALL SELECT * FROM funding
     UNION ALL SELECT * FROM dilution
-    UNION ALL SELECT * FROM quality_and_strength
+    UNION ALL SELECT * FROM measured
+    UNION ALL SELECT * FROM checks_progress
     UNION ALL SELECT * FROM long_term
     UNION ALL SELECT * FROM hype
 ),

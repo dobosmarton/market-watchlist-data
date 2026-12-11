@@ -13,7 +13,8 @@ MODEL (
 -- settled: a profit in each of its last three fiscal years, so not on cash flow alone, not a
 -- turnaround and not a record shorter than three years; the score asks more of a company
 -- that is not settled before it says buy (marts.scores).
--- strategy is the watchlist entry's `strategy:` where the owner set one, else the screen.
+-- strategy is the watchlist entry's `strategy:` where the owner set one, else the screen; it
+-- is the decision score's ruleset (marts.score_parts).
 -- burns_cash and runway_years are marts.funding's.
 WITH limits AS (
     SELECT 3 AS years, 50e6 AS emerging_revenue_eur

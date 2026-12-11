@@ -28,7 +28,8 @@ parts AS (
         max(score) FILTER (WHERE part = 'funding') AS funding,
         max(score) FILTER (WHERE part = 'dilution') AS dilution,
         max(score) FILTER (WHERE part = 'quality') AS quality,
-        max(score) FILTER (WHERE part = 'strength') AS strength
+        max(score) FILTER (WHERE part = 'strength') AS strength,
+        max(score) FILTER (WHERE part = 'progress') AS progress
     FROM main.score_part_log
     GROUP BY slug, as_of
 )
@@ -37,7 +38,7 @@ SELECT
     c.slug, c.month, c.as_of, h.horizon, last_day(c.month + to_months(h.horizon)) AS due,
     c.score, c.verdict, c.held, c.ruleset,
     p.thesis, p.history, p.peers, p.long_term, p.hype, p.funding, p.dilution, p.quality,
-    p.strength,
+    p.strength, p.progress,
     r.return_pct, r.return_eur_pct, r.peers_return_pct, r.peers_used, r.index_return_pct,
     r.excess_peers_pct, r.excess_index_pct
 FROM cohorts AS c

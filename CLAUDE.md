@@ -55,12 +55,15 @@
 - The decision score (`marts.score_parts`, `marts.scores`) only compares a company with its
   own history, its own figures (cash against its burn, `marts.funding`; its share count
   against earlier years, `marts.dilution`; its returns and debt on fixed thresholds,
-  `marts.quality` and `marts.strength`), its own industry's peers or our readings of that
-  industry; never add a part that compares it with the watchlist's other companies. Each company is scored on one ruleset (established,
-  cash_burning, early_stage), picked in `score_parts.sql` from its industry's metric and its
-  funding, never by slug; the weights of each live only in `marts.score_weights`. Industry files
-  (`industries/<key>.yaml`, gitignored; `industries.example/` is loaded by a test) keep the
-  long-term trend and the hype reading apart. Every multiple of a listed share is worked out
+  `marts.quality` and `marts.strength`; its last fiscal year against the one before,
+  `marts.progress`), its own industry's peers or our readings of that industry; never add a
+  part that compares it with the watchlist's other companies. Each company is scored on one
+  ruleset (established, emerging, pre_revenue): its strategy in `marts.profile`, never chosen
+  by slug; its industry file names its multiple and peers, not its ruleset. The weights of
+  each live only in `marts.score_weights`. Emerging and pre-revenue companies are small
+  bets, whose `action` words (start small, add on proof, stop) live in `scores.sql`.
+  Industry files (`industries/<key>.yaml`, gitignored; `industries.example/` is loaded by a
+  test) keep the long-term trend and the hype reading apart. Every multiple of a listed share is worked out
   in `marts.listing_multiples` and nowhere else: over a source's raw trailing amounts
   (`raw_listing_figures`, which keeps no ready-made ratios) or over figures typed in from a
   peer's report. An industry never mixes the two bases (`marts.peer_multiples`).

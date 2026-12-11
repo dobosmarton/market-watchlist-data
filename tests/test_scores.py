@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from datetime import date
+from datetime import date, timedelta
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -23,7 +23,9 @@ from .conftest import (
     acme_facts,
     acme_prior_year,
     burning_year,
+    growing_years,
     half_year,
+    make_company,
     manual_fact,
     per_year,
     us_fact,
@@ -514,47 +516,67 @@ def test_every_rulesets_weights_add_up_to_one(store: Store) -> None:
     rows = store.query("SELECT ruleset, sum(weight) AS total FROM score_weights GROUP BY ruleset")
 
     assert {str(row["ruleset"]): float(str(row["total"])) for row in rows} == {
-        "established": 1.0, "cash_burning": 1.0, "early_stage": 1.0,
+        "established": 1.0, "emerging": 1.0, "pre_revenue": 1.0,
     }  # fmt: skip
 
 
-def test_a_company_that_burns_cash_gets_the_cash_burning_ruleset(
+def emerging_record() -> list[Fact]:
+    """ACME growing 50% to 150m of revenue, its loss down 20m and its burn halved to 50m.
+
+    Its 400m of cash at the end of fiscal 2024 lasts eight years.
+    """
+    return [
+        *growing_years(revenue=[1e8, 1.5e8], op_income=[-1e8, -8e7], fcf=[-1e8, -5e7]),
+        *year_ends("CashAndCashEquivalentsAtCarryingValue", [4e8]),
+    ]
+
+
+def test_a_company_with_revenue_and_no_profit_is_scored_as_emerging(loaded: Store) -> None:
+    with_notes(loaded)
+    loaded.replace_facts("acme", emerging_record())
+
+    assert verdict(loaded)["ruleset"] == "emerging"
+
+
+def test_an_emerging_company_weighs_its_progress_instead_of_its_own_history(
     loaded: Store, tmp_path: Path
 ) -> None:
     with_notes(loaded)
-    loaded.replace_facts("acme", burning_year(revenue=5e7))
+    loaded.replace_facts("acme", emerging_record())
     with_industry(loaded, tmp_path, metric="ev_sales", long_term=NEUTRAL, hype=NO_HYPE)
 
-    assert verdict(loaded)["ruleset"] == "cash_burning"
-    assert weights(loaded) == {"thesis": 0.3, "funding": 0.15, "long_term": 0.05, "hype": 0.05}
+    assert weights(loaded) == {
+        "thesis": 0.3, "progress": 0.2, "funding": 0.15, "long_term": 0.05, "hype": 0.05,
+    }  # fmt: skip
 
 
-def test_a_cash_burner_without_an_industry_is_cash_burning(loaded: Store) -> None:
+def test_a_company_without_revenue_is_scored_as_pre_revenue(loaded: Store) -> None:
     with_notes(loaded)
     loaded.replace_facts("acme", burning_year())
 
-    assert verdict(loaded)["ruleset"] == "cash_burning"
+    assert verdict(loaded)["ruleset"] == "pre_revenue"
 
 
-def test_a_cash_burner_valued_on_earnings_stays_established(loaded: Store, tmp_path: Path) -> None:
+def test_the_owners_strategy_decides_the_ruleset(loaded: Store) -> None:
     with_notes(loaded)
-    loaded.replace_facts("acme", burning_year())
-    with_industry(loaded, tmp_path, metric="pe")  # a bank's cash flow says nothing of funding
+    loaded.sync_companies([make_company().model_copy(update={"strategy": "emerging"})])
+
+    assert verdict(loaded)["ruleset"] == "emerging"
+
+
+def test_the_industry_names_the_multiple_but_not_the_ruleset(loaded: Store, tmp_path: Path) -> None:
+    with_notes(loaded)
+    with_industry(loaded, tmp_path, metric="price_cash")  # ACME makes a profit
 
     assert verdict(loaded)["ruleset"] == "established"
-    assert "funding" not in parts(loaded)
 
 
-def test_an_industry_on_price_to_net_cash_makes_its_companies_early_stage(
-    loaded: Store, tmp_path: Path
-) -> None:
+def test_a_bank_has_no_funding_part(loaded: Store, tmp_path: Path) -> None:
     with_notes(loaded)
-    with_net_cash(loaded)  # profitable: no funding part
-    with_industry(loaded, tmp_path, metric="price_cash")
-    with_cash_peers(loaded, 100.0, 150.0, 200.0)
+    loaded.replace_facts("acme", burning_year())
+    with_industry(loaded, tmp_path, metric="pe")  # a bank's operating cash flow is its trade
 
-    assert verdict(loaded)["ruleset"] == "early_stage"
-    assert weights(loaded) == {"thesis": 0.35, "peers": 0.15}
+    assert "funding" not in parts(loaded)
 
 
 @pytest.mark.parametrize(
@@ -585,9 +607,9 @@ def test_parts_of_equal_weight_keep_a_fixed_order(loaded: Store, tmp_path: Path)
 
     detail = score_of(loaded, "acme")
 
-    assert verdict(loaded)["parts"] == "thesis, funding, hype, long_term"
+    assert verdict(loaded)["parts"] == "thesis, funding, progress, hype, long_term"
     assert [p["part"] for p in cast("list[Row]", detail["parts"])] == [
-        "thesis", "funding", "hype", "long_term",
+        "thesis", "funding", "progress", "hype", "long_term",
     ]  # fmt: skip
 
 
@@ -738,8 +760,9 @@ def test_net_debt_without_ebitda_counts_fully_against(loaded: Store) -> None:
 def test_shares_bought_back_count_for_strength_and_shares_issued_against(
     loaded: Store, shares_2021: float, score: float
 ) -> None:
-    year_2021 = [
+    year_2021 = [  # a profit in both years on file, so established
         us_fact("Revenues", 2e9, start=date(2021, 1, 1), end=date(2021, 12, 31)),
+        us_fact("OperatingIncomeLoss", 2e8, start=date(2021, 1, 1), end=date(2021, 12, 31)),
         weighted_shares(shares_2021, 2021),
     ]
     loaded.replace_facts("acme", [*acme_facts(), *year_2021])
@@ -781,6 +804,125 @@ def test_the_score_tool_shows_the_quality_and_strength_behind_their_parts(loaded
         cast("Row", detail["quality"])["cash_conversion"],
         cast("Row", detail["strength"])["net_debt_ebitda"],
     ) == (5.0, 1.67)  # the tool rounds to two decimals
+
+
+# ---------------------------------------------------------------- progress
+EMERGING_PROGRESS = (1.5 + 0.0 + 1.6 + 2.0) / 4  # growth, gross margin, leverage, burn
+
+
+def test_an_emerging_companys_progress_is_the_average_of_its_inputs(loaded: Store) -> None:
+    loaded.replace_facts("acme", emerging_record())
+
+    assert parts(loaded)["progress"] == pytest.approx(EMERGING_PROGRESS, abs=1e-3)
+
+
+def test_the_progress_part_names_its_inputs(loaded: Store) -> None:
+    loaded.replace_facts("acme", emerging_record())
+
+    assert reasons(loaded)["progress"] == (
+        "Progress: revenue +50% in fiscal 2024; gross margin +0.0 points to 60%; operating "
+        "profit +0.40 for each unit of revenue added; cash burn down 50%."
+    )
+
+
+def test_the_progress_part_says_when_free_cash_flow_turned_positive(loaded: Store) -> None:
+    loaded.replace_facts("acme", growing_years(revenue=[1e8, 1.5e8], fcf=[-1e8, 1e7]))
+
+    assert reasons(loaded)["progress"].endswith("; free cash flow turned positive.")
+
+
+def test_an_established_company_has_no_progress_part(loaded: Store) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), *acme_prior_year()])
+
+    assert "progress" not in parts(loaded)
+
+
+def test_a_pre_revenue_companys_progress_is_its_checks_at_full_strength(loaded: Store) -> None:
+    with_notes(loaded)  # one check judged, and it passed
+    loaded.replace_facts("acme", burning_year())
+
+    assert parts(loaded)["progress"] == 2.0
+
+
+def test_a_pre_revenue_companys_checks_leave_its_thesis_part(loaded: Store) -> None:
+    with_notes(loaded, "strengthened")
+    loaded.replace_facts("acme", burning_year())
+
+    assert (parts(loaded)["thesis"], reasons(loaded)["thesis"]) == (
+        1.5, "Our view is strengthened since 7 Nov 2026.",
+    )  # fmt: skip
+
+
+def test_the_score_tool_shows_the_progress_behind_its_part(loaded: Store) -> None:
+    with_notes(loaded)
+    loaded.replace_facts("acme", emerging_record())
+
+    progress = cast("Row", score_of(loaded, "acme")["progress"])
+
+    assert progress["burn_change_pct"] == -50.0
+
+
+# ---------------------------------------------------------------- small bets
+CHECK_JUDGED = date(2026, 11, 7)  # the day the example notes' one judged check passed
+
+
+def small_bet(store: Store, tmp_path: Path, *, view: str, cash: float) -> None:
+    """ACME without revenue, burning 200m a year, valued on price to net cash.
+
+    Its market cap of 5bn is set against its cash; the peers' median is 6.7 times theirs.
+    """
+    with_notes(store, view)
+    store.replace_facts("acme", burning_year(cash=cash))
+    with_industry(store, tmp_path, metric="price_cash")
+    with_cash_peers(store, 100.0, 150.0, 200.0)
+
+
+def bought(store: Store, watchlist: Watchlist, day: date) -> None:
+    """Record our one buy of ACME, a share on `day`."""
+    trade = TradeEntry(id="t", slug="acme", date=day, side="buy", shares=1, price=45)
+    store.replace_trades(to_trades([trade], watchlist))
+
+
+def test_a_small_bet_scoring_buy_says_start_small(loaded: Store, tmp_path: Path) -> None:
+    small_bet(loaded, tmp_path, view="strengthened", cash=2e9)  # 2.5 times its cash: cheap
+
+    row = verdict(loaded)
+
+    assert (row["verdict"], row["action"]) == ("buy", "start small")
+
+
+def test_a_held_small_bet_with_a_check_passed_since_the_last_buy_says_add_on_proof(
+    loaded: Store, tmp_path: Path, watchlist: Watchlist
+) -> None:
+    small_bet(loaded, tmp_path, view="strengthened", cash=2e9)
+    bought(loaded, watchlist, CHECK_JUDGED - timedelta(days=12))
+
+    assert verdict(loaded)["action"] == "add on proof"
+
+
+def test_a_held_small_bet_without_a_check_passed_since_the_last_buy_holds(
+    loaded: Store, tmp_path: Path, watchlist: Watchlist
+) -> None:
+    small_bet(loaded, tmp_path, view="strengthened", cash=2e9)
+    bought(loaded, watchlist, CHECK_JUDGED + timedelta(days=3))
+
+    row = verdict(loaded)
+
+    assert (row["verdict"], row["action"], row["gate"]) == (
+        "hold", "hold",
+        "a small bet is added to only once a check passes, and none has since the last buy",
+    )  # fmt: skip
+
+
+def test_a_held_small_bet_scoring_sell_says_stop(
+    loaded: Store, tmp_path: Path, watchlist: Watchlist
+) -> None:
+    small_bet(loaded, tmp_path, view="weakened", cash=1e8)  # half a year of cash, 50 times it
+    bought(loaded, watchlist, CHECK_JUDGED)
+
+    row = verdict(loaded)
+
+    assert (row["verdict"], row["action"]) == ("sell", "stop")
 
 
 # ---------------------------------------------------------------- the score

@@ -177,34 +177,40 @@ company, never from the watchlist's own average:
 | Own history | today's multiple against the company's own month-ends over up to ten years |
 | Peers | the same multiple against the median of its narrow industry's peers |
 | Strength | its debt against its earnings and interest, and its share count over three years |
+| Progress | a young company's last fiscal year against the one before; a pre-revenue one's checks |
 | Funding | how many years its cash lasts at its own burn |
 | Dilution | how fast its share count grows |
 | Long-term trend | the industry's structural outlook over five to ten years |
 | Hype cycle | the market's mood around the industry; peak hype counts against |
 
-Which parts count, and how much, depends on the company's ruleset:
+Which parts count, and how much, depends on the company's ruleset, which is its strategy
+(`profile`, screened from its figures or set in its watchlist entry):
 
-| Part | Established | Cash-burning | Early-stage |
+| Part | Established | Emerging | Pre-revenue |
 |---|---|---|---|
-| Thesis | 30% | 30% | 35% |
+| Thesis | 30% | 30% | 30% |
 | Quality | 20% | | |
-| Own history | 15% | 20% | |
-| Peers | 15% | 15% | 15% |
+| Own history | 15% | | |
+| Peers | 15% | 15% | 10% |
 | Strength | 10% | | |
+| Progress | | 20% | 20% |
 | Funding | | 15% | 20% |
 | Dilution | | 10% | 10% |
-| Long-term trend | 5% | 5% | 10% |
-| Hype cycle | 5% | 5% | 10% |
+| Long-term trend | 5% | 5% | 5% |
+| Hype cycle | 5% | 5% | 5% |
 
-- **Early-stage**: its industry is valued on price to net cash, for companies that live on
-  the cash they raised. They issue shares during the year, so month-ends priced on the last
-  annual report would mislead: there is no own-history part.
-- **Cash-burning**: any other company with an operating loss and cash going out of its
-  operations, unless its industry is valued on P/E (a bank's operating cash flow says
-  nothing of how it is funded).
-- **Established**: every other company. Cheap needs quality: while its quality part is
-  negative, its own history and peers parts count only against it, since cheapness alone
-  picks companies that are cheap for a reason.
+- **Established**: a profit or positive free cash flow in most of its last three fiscal
+  years. Cheap needs quality: while its quality part is negative, its own history and peers
+  parts count only against it, since cheapness alone picks companies that are cheap for a
+  reason.
+- **Emerging**: revenue of at least EUR 50m and no lasting profit. Progress replaces own
+  history, since a company changing this fast has no past multiple worth comparing with.
+- **Pre-revenue**: everything else. Its milestones are its progress, so the record of its
+  checks leaves the thesis part for the progress part, at full strength.
+
+Emerging and pre-revenue companies are small bets, and their verdict says so in `action`:
+start small (buy, not held), add on proof (buy, held, and a check passed since the last buy;
+without one it holds, never adding because the price fell) and stop (sell, held).
 
 Each part scores from -2 to +2 with its reason in words; the score is 50 + 25 times their
 weighted average. A part without data is left out and its weight shared by the rest
@@ -251,13 +257,21 @@ What feeds it:
   below 1 a share trades below the cash its company holds. The company's own comes from its
   latest filed balance sheet, its peers' from Yahoo or their typed reports. It has no
   aggregated industry average and, for now, no own-history comparison.
+- **Progress** (the `progress` table): an emerging company's latest fiscal year against
+  the one before, on fixed thresholds. Revenue growth scores 0 at 20% and a point for each
+  20% more; gross margin a point for each 5 percentage points gained; the change in
+  operating profit for each unit of revenue added a point for each 0.25 (below 0, costs
+  grew faster than revenue); and the cash burn a point for each 25% it fell (free cash flow
+  turning positive scores +2). The part is their average. A pre-revenue company's is the
+  record of its checks instead: all passed +2, all failed -2, partly counting half.
 - **Funding** (the `funding` table): a company burns cash when it makes an operating loss
   and cash goes out of its operations over the same period. The burn is capex less
   operating cash flow, over the trailing twelve months where filed interim reports give
   all three figures, else the latest fiscal year; the runway is the cash and short-term
   investments of the newest filed balance sheet over a year's burn. Two years scores 0,
   each year less counts a point against (down to -2), each year more a point for, up to
-  +1: a long runway is no reason to buy.
+  +1: a long runway is no reason to buy. A bank (an industry valued on P/E) has no funding
+  part, since its operating cash flow is its trade.
 - **Dilution** (the `dilution` table): the weighted average basic shares of each fiscal
   year, on today's share basis so a split is not growth, against the year before and
   three years before. A year that began before the listing is no base, since its average
@@ -397,7 +411,8 @@ thing worth a look, computed from the stored data whenever the marts build.
   and `holding_down` or `holding_up`, standing rows for a holding 15% below or 30% above its
   cost;
 - score: the decision score's verdict (see [The decision score](#the-decision-score)), `buy`
-  or `sell` as a standing row; `held` tells "consider adding" from "consider buying".
+  or `sell` as a standing row; `held` tells "consider adding" from "consider buying" (for a
+  small bet, "add on proof" from "start small").
 
 Every row also says whether you hold the company (`held`); those rows come first, and
 `signals(held=true)` lists only them.
@@ -674,7 +689,7 @@ and the price providers. What remains worth knowing:
   the peer comparison use the reported figures.
 - **Companies without revenue** (a clinical-stage biotech, an early-stage developer) have
   no P/E, EV/EBITDA or EV/Sales. An industry file can value them on price to net cash
-  instead (the early-stage ruleset); once three peers hold net cash, that gives the
+  instead; once three peers hold net cash, that gives the
   valuation part a verdict needs. Until then their score gives no verdict; the thesis, the
   funding part and the industry readings still count.
 - **Insider trades**: the first `refresh insiders` fetches a year of Form 4s, one request
