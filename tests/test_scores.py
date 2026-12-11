@@ -20,10 +20,12 @@ from wl.sources.trades import TradeEntry, to_trades
 from .conftest import (
     Fields,
     acme_facts,
+    acme_prior_year,
     burning_year,
     half_year,
     manual_fact,
     us_fact,
+    weighted_shares,
     with_industry,
     with_notes,
 )
@@ -466,7 +468,7 @@ def test_a_company_that_burns_cash_gets_the_cash_burning_ruleset(
     with_industry(loaded, tmp_path, metric="ev_sales", long_term=NEUTRAL, hype=NO_HYPE)
 
     assert verdict(loaded)["ruleset"] == "cash_burning"
-    assert weights(loaded) == {"thesis": 0.3, "funding": 0.15, "long_term": 0.1, "hype": 0.1}
+    assert weights(loaded) == {"thesis": 0.3, "funding": 0.15, "long_term": 0.05, "hype": 0.05}
 
 
 def test_a_cash_burner_without_an_industry_is_cash_burning(loaded: Store) -> None:
@@ -521,7 +523,7 @@ def test_the_funding_part_says_how_long_the_cash_lasts(loaded: Store) -> None:
 def test_parts_of_equal_weight_keep_a_fixed_order(loaded: Store, tmp_path: Path) -> None:
     with_notes(loaded)
     loaded.replace_facts("acme", burning_year())
-    with_industry(loaded, tmp_path, long_term=NEUTRAL, hype=NO_HYPE)  # 10% each
+    with_industry(loaded, tmp_path, long_term=NEUTRAL, hype=NO_HYPE)  # 5% each
 
     detail = score_of(loaded, "acme")
 
@@ -529,6 +531,51 @@ def test_parts_of_equal_weight_keep_a_fixed_order(loaded: Store, tmp_path: Path)
     assert [p["part"] for p in cast("list[Row]", detail["parts"])] == [
         "thesis", "funding", "hype", "long_term",
     ]  # fmt: skip
+
+
+def burning_since_2023(shares_2023: float) -> list[Fact]:
+    """ACME burning cash in fiscal 2024 on 100m shares, after a fiscal 2023 on `shares_2023`."""
+    loss_2023 = us_fact("NetIncomeLoss", -1e8, start=date(2023, 1, 1), end=date(2023, 12, 31))
+    return [*burning_year(), loss_2023, weighted_shares(shares_2023, 2023)]
+
+
+@pytest.mark.parametrize(
+    ("shares_2023", "score"),
+    [(1e8 / 0.9, 1.0), (1e8, 1.0), (1e8 / 1.1, 0.0), (1e8 / 1.2, -1.0), (1e8 / 1.4, -2.0)],
+    ids=["shrinking", "flat", "10% more", "20% more", "40% more"],
+)
+def test_a_share_count_growing_a_tenth_a_year_is_neutral_and_each_tenth_more_a_point_against(
+    loaded: Store, shares_2023: float, score: float
+) -> None:
+    loaded.replace_facts("acme", burning_since_2023(shares_2023))
+
+    assert parts(loaded)["dilution"] == pytest.approx(score)
+
+
+def test_the_dilution_part_says_how_fast_the_share_count_grew(loaded: Store) -> None:
+    loaded.replace_facts("acme", burning_since_2023(8e7))
+
+    assert reasons(loaded)["dilution"] == "Share count +25% in fiscal 2024."
+
+
+def doubling_established_company(store: Store) -> None:
+    """Give ACME two profitable years, its share count doubling from 50m to 100m."""
+    store.replace_facts("acme", [*acme_facts(), *acme_prior_year(), weighted_shares(5e7, 2023)])
+
+
+def test_an_established_company_has_no_dilution_part(loaded: Store) -> None:
+    doubling_established_company(loaded)
+
+    assert "dilution" not in parts(loaded)
+
+
+def test_the_score_tool_shows_the_dilution_of_every_company(loaded: Store) -> None:
+    with_notes(loaded)
+    doubling_established_company(loaded)
+
+    dilution = cast("Row", score_of(loaded, "acme")["dilution"])
+
+    assert dilution["growth_pct"] == pytest.approx(100.0)
 
 
 def test_the_score_tool_shows_the_funding_behind_its_part(loaded: Store) -> None:

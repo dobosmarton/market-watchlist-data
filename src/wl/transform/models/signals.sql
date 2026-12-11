@@ -24,12 +24,14 @@ WITH limits AS (
         15.0 AS revenue_growing_limit,  -- %
         2.0 AS margin_change_limit,     -- points of operating margin change, either way
         100.0 AS margin_range_limit,    -- % margins beyond this (tiny revenue) are not compared
+        10.0 AS share_count_limit,      -- % the share count grew in the latest fiscal year
         250000.0 AS insider_sale_limit, -- EUR one person sold in the open market in a month
         -15.0 AS holding_down_limit,    -- % a holding at least this far below its cost
         30.0 AS holding_up_limit        -- % a holding at least this far above its cost
 ),
 p AS (SELECT * FROM marts.price_signals CROSS JOIN limits),
 f AS (SELECT * FROM marts.fundamental_signals CROSS JOIN limits),
+d AS (SELECT * FROM marts.dilution CROSS JOIN limits),
 -- open-market buys, one row per person and filing
 buys AS (
     SELECT
@@ -234,6 +236,13 @@ found AS (
     WHERE abs(ttm_op_margin_change_pp) >= margin_change_limit
         AND abs(ttm_op_margin_pct) <= margin_range_limit
         AND abs(ttm_op_margin_pct - ttm_op_margin_change_pp) <= margin_range_limit
+
+    UNION ALL
+    SELECT
+        slug, period_end, 'fundamental', 'dilution',
+        printf('Share count %+.1f%% in fiscal %d', growth_1y_pct, fiscal_year),
+        growth_1y_pct, TRUE, 'financials', NULL
+    FROM d WHERE growth_1y_pct >= share_count_limit
 
     UNION ALL
     SELECT

@@ -88,6 +88,10 @@ TABLES = {
     "cash flow) over the trailing twelve months where filed interim figures give every flow, "
     "else the fiscal year (basis, period_end), cash and short-term investments of the newest "
     "balance sheet (balance_sheet_end) and runway_years, how many years of burn they cover",
+    "dilution": "one row per company: how fast its share count grows, from the weighted "
+    "average basic shares of each fiscal year on today's share basis: growth_1y_pct (the "
+    "latest fiscal year against the one before), growth_3y_pct (a year, over three years), "
+    "growth_pct the faster of the two; a year that began before the listing is no base",
     "valuation": "one row per company: ratios on fin_ttm; money in the reporting currency "
     "except price and market_cap_quote (quote currency) and market_cap_eur (EUR); full units; "
     "market cap counts market_cap_shares (weighted basic shares, or a newer cover page's "
@@ -145,8 +149,8 @@ TABLES = {
     "score_weights": "the decision score's rulesets (established, cash_burning, early_stage): "
     "one row per ruleset and part with its weight; each ruleset's weights add up to 1",
     "score_parts": "one row per company and part of the decision score (thesis, history, "
-    "peers, funding, long_term, hype; only the parts of the company's ruleset): score from -2 "
-    "to +2, weight, reason, ruleset",
+    "peers, funding, dilution, long_term, hype; only the parts of the company's ruleset): "
+    "score from -2 to +2, weight, reason, ruleset",
     "scores": "one row per company: the decision score (0-100), verdict (buy, hold, sell or "
     "null), gate, coverage_pct, parts, ruleset, action in words, the main reasons, the "
     "buy_from and sell_to thresholds",
@@ -406,6 +410,7 @@ def score_of(store: Store, slug: str) -> Row:
         [slug],
     )
     funding = store.query("SELECT * FROM funding WHERE slug = ?", [slug])
+    dilution = store.query("SELECT * FROM dilution WHERE slug = ?", [slug])
     history = store.query("SELECT * FROM own_valuation WHERE slug = ? ORDER BY metric", [slug])
     industry = store.query("SELECT * FROM peer_valuation WHERE slug = ?", [slug])
 
@@ -416,6 +421,7 @@ def score_of(store: Store, slug: str) -> Row:
         "industry": _cleaned(industry[0]) if industry else None,
         "peers": _peers_of(store, slug),
         "funding": _cleaned(funding[0]) if funding else None,
+        "dilution": _cleaned(dilution[0]) if dilution else None,
     }
 
 
@@ -842,7 +848,8 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         price (200-day average crosses, golden/death crosses, new 52-week highs or lows,
         drawdowns of 20%+, monthly moves of 15%+, volume spikes), fundamental (revenue
         growth or decline, operating margin change in the latest fiscal year, and the same for
-        the trailing twelve months against that year, dated by their last quarter), insider
+        the trailing twelve months against that year, dated by their last quarter; a share
+        count up 10% or more in the latest fiscal year), insider
         (US Form 4 and German BaFin trades: open-market buys, and sales per person and month
         from EUR 250k, value in EUR; Oslo and Nasdaq Nordic insider notices, without amounts)
         and filing (SEC 8-Ks with their items, new reports, 13D/13G 5%-holder schedules; Oslo
@@ -907,14 +914,15 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         neutral; verdict is buy from 65, sell up to 35, hold between. action says it in words,
         for a company the owner holds and for one they do not. It weighs graded parts, each a
         fair comparison: our thesis, today's multiple against the company's own history and
-        against its industry's peers, how long its cash lasts (funding), the industry's
-        long-term trend and its hype cycle (peak hype counts against). ruleset says which
-        parts and weights apply: established (thesis 30%, history 25%, peers 20%, long-term
-        15%, hype 10%), cash_burning (an operating loss with cash going out: funding added)
-        or early_stage (an industry valued on price to net cash: no history part, funding
-        weighs most after the thesis); the weights are in the score_weights table. Buy needs
-        a view our research has formed: an open or weakened thesis never scores it, and an
-        open one that would says "research first" in action. coverage_pct says how much of
+        against its industry's peers, how long its cash lasts (funding), how fast its share
+        count grows (dilution), the industry's long-term trend and its hype cycle (peak hype
+        counts against). ruleset says which parts and weights apply: established (thesis
+        30%, history 25%, peers 20%, long-term 15%, hype 10%), cash_burning (an operating
+        loss with cash going out: funding and dilution added) or early_stage (an industry
+        valued on price to net cash: funding and dilution, no history part, funding weighing
+        most after the thesis); the weights are in the score_weights table. Buy needs a view
+        our research has formed: an open or weakened thesis never scores it, and an open one
+        that would says "research first" in action. coverage_pct says how much of
         the weight had data; a verdict needs the thesis and one valuation part (history or
         peers). Companies with a verdict are listed first, then those without, each by
         score. reasons are the two parts that move the score most. It is a screen on our
@@ -927,13 +935,16 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
     def score(slug: str) -> dict[str, object]:
         """One company's decision score in full: each part with its reason and the data.
 
-        parts: those of its ruleset among thesis, history, peers, funding, long_term and
-        hype, each from -2 (against buying) to +2 (for) with its weight and reason.
+        parts: those of its ruleset among thesis, history, peers, funding, dilution,
+        long_term and hype, each from -2 (against buying) to +2 (for) with its weight and
+        reason.
         own_history: today's multiples against the company's monthly history (percentile 10 =
         cheaper than in nine months of ten). industry: its multiple against the peer median
         or the aggregated industry average. peers: each peer's multiple from its report and on
         trailing figures (excluded ones say why). funding: its cash burn and how many years
         its cash and short-term investments last (runway_years), as of balance_sheet_end.
+        dilution: its share count's growth over the last year and a year over three years,
+        shown for every company, whether or not its ruleset scores it.
         """
         return read(lambda store: score_of(store, slug))
 

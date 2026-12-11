@@ -296,20 +296,23 @@ def test_a_month_counts_once_with_its_last_score(loaded: Store) -> None:
     assert rows == [{"month": JAN_2025, "score": 70.0}]
 
 
-def test_the_ruleset_and_the_funding_part_are_carried_into_the_outcomes(loaded: Store) -> None:
+def test_the_ruleset_and_the_cash_burners_parts_are_carried_into_the_outcomes(
+    loaded: Store,
+) -> None:
     with_logged(loaded, "acme", date(2024, 12, 20), 60.0, "hold", thesis=1.0)  # before rulesets
     with_logged(
-        loaded, "acme", date(2025, 1, 20), 70.0, "buy", ruleset="cash_burning", funding=-1.5
-    )
+        loaded, "acme", date(2025, 1, 20), 70.0, "buy",
+        ruleset="cash_burning", funding=-1.5, dilution=-2.0,
+    )  # fmt: skip
 
     rows = loaded.query(
-        "SELECT DISTINCT month, ruleset, funding FROM score_outcomes WHERE slug = 'acme' "
-        "ORDER BY month"
+        "SELECT DISTINCT month, ruleset, funding, dilution FROM score_outcomes "
+        "WHERE slug = 'acme' ORDER BY month"
     )
 
     assert rows == [
-        {"month": date(2024, 12, 31), "ruleset": "established", "funding": None},
-        {"month": JAN_2025, "ruleset": "cash_burning", "funding": -1.5},
+        {"month": date(2024, 12, 31), "ruleset": "established", "funding": None, "dilution": None},
+        {"month": JAN_2025, "ruleset": "cash_burning", "funding": -1.5, "dilution": -2.0},
     ]
 
 

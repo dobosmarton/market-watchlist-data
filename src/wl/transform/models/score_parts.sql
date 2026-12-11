@@ -14,6 +14,9 @@ MODEL (
 --   funding     how many years its cash lasts at its own burn (marts.funding), for a
 --               company that burns cash: under two years counts against, more counts for,
 --               up to funding_cap (a long runway is no reason to buy)
+--   dilution    how fast its share count grows (marts.dilution: the faster of the last year
+--               and the yearly rate over three): dilution_neutral_pct a year scores 0, each
+--               dilution_step_pct more a point against, up to dilution_cap for a flat count
 --   long_term   the industry's structural trend over five to ten years
 --   hype        the market's mood around the industry: peak hype counts against
 -- Each company is scored on one ruleset (see ruleset_of), whose weights are in
@@ -33,6 +36,9 @@ WITH limits AS (
         2.0 AS runway_neutral_years, -- years of cash that score 0
         1.0 AS runway_step_years,   -- years of cash per score point
         1.0 AS funding_cap,         -- the most a long runway counts for
+        10.0 AS dilution_neutral_pct, -- % a year the share count grows at a score of 0
+        10.0 AS dilution_step_pct,  -- % a year per score point
+        1.0 AS dilution_cap,        -- the most a flat or shrinking share count counts for
         -- raise it when what a part's points mean changes (a step, a cap, a mapping), so the
         -- track record can tell logged scores on different scales apart
         1 AS scale_version
@@ -221,6 +227,28 @@ funding AS (
     WHERE f.burns_cash AND isfinite(f.runway_years)
 ),
 
+-- ---------------------------------------------------------------- dilution
+dilution AS (
+    SELECT
+        d.slug, 'dilution' AS part, NULL AS metric,
+        greatest(-l.score_cap, least(l.dilution_cap,
+            (l.dilution_neutral_pct - d.growth_pct) / l.dilution_step_pct
+        )) AS score,
+        CASE
+            WHEN d.growth_1y_pct IS NULL THEN printf(
+                'Share count %+.0f%% a year over the three years to fiscal %d.',
+                d.growth_3y_pct, d.fiscal_year)
+            WHEN d.growth_3y_pct IS NULL THEN printf(
+                'Share count %+.0f%% in fiscal %d.', d.growth_1y_pct, d.fiscal_year)
+            ELSE printf(
+                'Share count %+.0f%% in fiscal %d, %+.0f%% a year over three years.',
+                d.growth_1y_pct, d.fiscal_year, d.growth_3y_pct)
+        END AS reason
+    FROM marts.dilution AS d
+    CROSS JOIN limits AS l
+    WHERE isfinite(d.growth_pct)
+),
+
 -- ---------------------------------------------------------------- the ruleset
 -- which ruleset scores a company (weights in marts.score_weights): early_stage when its
 -- industry is valued on price to net cash; cash_burning when it burns cash and its industry
@@ -244,6 +272,7 @@ parts AS (
     UNION ALL SELECT * FROM history
     UNION ALL SELECT * FROM peers
     UNION ALL SELECT * FROM funding
+    UNION ALL SELECT * FROM dilution
     UNION ALL SELECT * FROM long_term
     UNION ALL SELECT * FROM hype
 )

@@ -176,6 +176,7 @@ company, never from the watchlist's own average:
 | Own history | today's multiple against the company's own month-ends over up to ten years |
 | Peers | the same multiple against the median of its narrow industry's peers |
 | Funding | how many years its cash lasts at its own burn |
+| Dilution | how fast its share count grows |
 | Long-term trend | the industry's structural outlook over five to ten years |
 | Hype cycle | the market's mood around the industry; peak hype counts against |
 
@@ -187,8 +188,9 @@ Which parts count, and how much, depends on the company's ruleset:
 | Own history | 25% | 20% | |
 | Peers | 20% | 15% | 15% |
 | Funding | | 15% | 20% |
-| Long-term trend | 15% | 10% | 15% |
-| Hype cycle | 10% | 10% | 15% |
+| Dilution | | 10% | 10% |
+| Long-term trend | 15% | 5% | 10% |
+| Hype cycle | 10% | 5% | 10% |
 
 - **Early-stage**: its industry is valued on price to net cash, for companies that live on
   the cash they raised. They issue shares during the year, so month-ends priced on the last
@@ -232,6 +234,12 @@ What feeds it:
   investments of the newest filed balance sheet over a year's burn. Two years scores 0,
   each year less counts a point against (down to -2), each year more a point for, up to
   +1: a long runway is no reason to buy.
+- **Dilution** (the `dilution` table): the weighted average basic shares of each fiscal
+  year, on today's share basis so a split is not growth, against the year before and
+  three years before. A year that began before the listing is no base, since its average
+  holds the pre-listing shares for part of the year. The part reads the faster of the two
+  rates: 10% a year scores 0, each 10% more a point against (down to -2), a flat count +1.
+  A long runway bought by issuing shares scores well on funding and badly here.
 - **Peers**: `wl refresh peers` fetches Yahoo's raw amounts (market cap, EBITDA, debt,
   cash, profit, revenue) for every peer and watchlist company into `raw_listing_figures`
   (with a `source` column, so another provider can fill it too). Every multiple is worked
@@ -341,7 +349,8 @@ thing worth a look, computed from the stored data whenever the marts build.
   volume twice its usual level (conditions as of the latest close);
 - fundamental: revenue down 5% or up 15%, or the operating margin moving by 2 points or more,
   in the latest fiscal year, and the same limits for the trailing twelve months against that
-  year (dated by the last quarter, so they can change after every results day);
+  year (dated by the last quarter, so they can change after every results day); a share
+  count up 10% or more in the latest fiscal year;
 - insider: every open-market buy, and one person's open-market sales in a month once they
   reach €250k (US Form 4s, saying whether a 10b5-1 plan made them, and German directors'
   dealings from BaFin); Oslo and Nasdaq Nordic insider notices, without amounts;

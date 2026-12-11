@@ -250,6 +250,14 @@ def acme_facts(*, without: str | None = None) -> list[Fact]:
     return [fact for fact in facts if fact.tag != without]
 
 
+def weighted_shares(shares: float, year: int) -> Fact:
+    """ACME's weighted average diluted share count over fiscal `year`."""
+    return us_fact(
+        "WeightedAverageNumberOfDilutedSharesOutstanding", shares,
+        start=date(year, 1, 1), end=date(year, 12, 31), unit="shares",
+    )  # fmt: skip
+
+
 def acme_prior_year() -> list[Fact]:
     """ACME's fiscal 2023: revenue 1.6bn at a 25% operating margin, net income 50m."""
     y0, y1 = date(2023, 1, 1), date(2023, 12, 31)

@@ -8,7 +8,7 @@ import pytest
 from wl.models import InsiderTrade, PriceBar
 from wl.sources import edgar
 
-from .conftest import acme_facts, acme_prior_year, fixture_bytes
+from .conftest import acme_facts, acme_prior_year, fixture_bytes, weighted_shares
 
 if TYPE_CHECKING:
     from wl.store import Row, Store
@@ -125,6 +125,16 @@ def test_growth_and_margin_against_the_year_before(listed: Store) -> None:
         date(2024, 12, 31),
         True,
     )
+
+
+def test_a_share_count_up_a_tenth_or_more_in_a_year_is_a_signal(listed: Store) -> None:
+    listed.replace_facts("acme", [*acme_facts(), *acme_prior_year(), weighted_shares(8e7, 2023)])
+    assert signal_kinds(listed)["dilution"]["title"] == "Share count +25.0% in fiscal 2024"
+
+
+def test_a_share_count_up_less_than_a_tenth_is_no_signal(listed: Store) -> None:
+    listed.replace_facts("acme", [*acme_facts(), *acme_prior_year(), weighted_shares(9.5e7, 2023)])
+    assert "dilution" not in signal_kinds(listed)
 
 
 def test_one_year_has_nothing_to_compare(listed: Store) -> None:
