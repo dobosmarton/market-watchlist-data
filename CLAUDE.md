@@ -89,5 +89,8 @@
   checks the result against the intended list; tests point `watchlist_path` at a tmp file.
 - A company's data source is chosen in `watchlist.yaml`, never by branching on slugs in code.
   `financials/<slug>.yaml` also adds typed years to an `sec`/`esef` company (`WithManualYears`).
+- A company's strategy (established, emerging, pre_revenue) is `marts.profile`'s screen of its
+  own figures, unless the owner set `strategy:` in its watchlist entry; never chosen by slug.
+  The screen's thresholds live in its `limits` CTE.
 - Do not commit `.env`, `data/`, `exports/`, `financials/`, `research/`, `industries/` or
   `trades.yaml`.

@@ -12,6 +12,8 @@ if TYPE_CHECKING:
 
 type PriceSource = Literal["twelvedata", "yahoo", "euronext"]
 type FinancialsSource = Literal["sec", "esef", "manual"]
+# what kind of company it is, as marts.profile screens it from its own figures
+type Strategy = Literal["established", "emerging", "pre_revenue"]
 
 # Markets whose prices the Euronext download covers.
 EURONEXT_MICS = frozenset({"XAMS", "XBRU", "XDUB", "XLIS", "XMSM", "XMIL", "XOSL", "XPAR"})
@@ -44,6 +46,8 @@ class Company(_Frozen):
     listing: Listing
     reporting_ccy: str = Field(pattern=r"^[A-Z]{3}$")
     sources: Sources
+    # the owner's choice where the screen of its figures misreads it (a turnaround, one good year)
+    strategy: Strategy | None = None
 
     @model_validator(mode="after")
     def _euronext_needs_a_euronext_listing(self) -> Company:

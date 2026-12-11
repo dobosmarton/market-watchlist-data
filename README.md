@@ -330,7 +330,9 @@ and rewrites `exports/`, so the company shows up in `valuation` and in the dashb
 a minute or two. If its prices cannot be fetched, usually a wrong ticker or ISIN, the add is
 undone and Claude gets the reason. Edits keep your comments and layout, and the previous version
 is saved as `watchlist.yaml.bak`. A `financials: manual` company still needs its
-`financials/<slug>.yaml`; the result says so.
+`financials/<slug>.yaml`; the result says so. The result also gives the company's profile
+(`marts.profile`): established, emerging or pre-revenue, screened from its last three fiscal
+years. Where the figures misread a company, `strategy:` in its entry overrides the screen.
 
 **Signals.** Ask "what's new in my watchlist?" and Claude starts from `signals`: one row per
 thing worth a look, computed from the stored data whenever the marts build.

@@ -82,6 +82,11 @@ def test_add_goes_after_the_last_company_of_its_group(path: Path) -> None:
     assert (path.parent / "watchlist.yaml.bak").read_text() == before
 
 
+def test_a_strategy_set_by_the_owner_is_written_and_read_back(path: Path) -> None:
+    watchlist_file.add(path, company(strategy="emerging"))
+    assert load_watchlist(path).get("nvda").strategy == "emerging"
+
+
 def test_add_with_a_new_group_goes_at_the_end(path: Path) -> None:
     watchlist_file.add(path, company(group="Semiconductors", fiscal_year_end_month=12))
     text = path.read_text()

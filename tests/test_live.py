@@ -208,6 +208,16 @@ def test_add_company_tool_returns_the_valuation_row(listed: Settings, refresh: F
     assert valuation["price"] == 10.0  # pyright: ignore[reportUnknownMemberType]
 
 
+@pytest.mark.usefixtures("refresh")
+def test_add_company_tool_returns_the_profile(listed: Settings) -> None:
+    entry = new_co(strategy="emerging").model_dump(exclude_none=True)
+    content = call(listed, "add_company", {"company": entry}).structured_content
+    assert content is not None
+    profile = content["profile"]
+    assert isinstance(profile, dict)
+    assert (profile["strategy"], profile["screen"]) == ("emerging", None)  # pyright: ignore[reportUnknownMemberType]
+
+
 def test_change_tools_report_refusals(listed: Settings, refresh: FakeRefresh) -> None:
     refresh.failing_prices.add("new-co")
     entry = new_co().model_dump(exclude_none=True)

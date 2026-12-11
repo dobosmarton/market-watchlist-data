@@ -186,8 +186,10 @@ CREATE TABLE IF NOT EXISTS concept_map (
 CREATE TABLE IF NOT EXISTS companies (
     slug VARCHAR PRIMARY KEY, name VARCHAR NOT NULL, grp VARCHAR NOT NULL,
     quote_ccy VARCHAR NOT NULL, reporting_ccy VARCHAR NOT NULL,
-    fiscal_year_end_month INTEGER NOT NULL
+    fiscal_year_end_month INTEGER NOT NULL, strategy VARCHAR
 );
+-- the watchlist's strategy override came later; a store made before gets the column here
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS strategy VARCHAR;
 """
 
 
@@ -239,13 +241,20 @@ class Store:
     # ------------------------------------------------------------------ writes
     def sync_companies(self, companies: Iterable[Company]) -> None:
         rows = [
-            (c.slug, c.name, c.group, c.listing.ccy, c.reporting_ccy, c.fiscal_year_end_month)
+            (
+                c.slug, c.name, c.group, c.listing.ccy, c.reporting_ccy, c.fiscal_year_end_month,
+                c.strategy,
+            )
             for c in companies
-        ]
+        ]  # fmt: skip
         with self._transaction():
             self._con.execute("DELETE FROM companies")
             if rows:  # DuckDB 1.x rejects executemany with no rows
-                self._con.executemany("INSERT INTO companies VALUES (?, ?, ?, ?, ?, ?)", rows)
+                self._con.executemany(
+                    "INSERT INTO companies (slug, name, grp, quote_ccy, reporting_ccy, "
+                    "fiscal_year_end_month, strategy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    rows,
+                )
 
     def upsert_fx(self, rates: Sequence[FxRate]) -> int:
         return self._write("INSERT OR REPLACE INTO raw_fx", rates)

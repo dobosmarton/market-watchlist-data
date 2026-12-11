@@ -13,6 +13,11 @@
 #   financials: sec | esef | manual       (manual = figures typed into financials/<slug>.yaml)
 #
 # fiscal_year_end_month defaults to 12; set it for companies whose fiscal year ends elsewhere.
+#
+# strategy (optional): established | emerging | pre_revenue. Left out, the company's own figures
+# decide (marts.profile: a profit or positive free cash flow in most of its last three fiscal
+# years, else revenue of EUR 50m); set it only where they misread the company, such as a
+# turnaround or a single good year.
 
 companies:
   # US listings: Twelve Data prices, SEC financials

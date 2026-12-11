@@ -233,6 +233,7 @@
     quote_ccy: VARCHAR
     reporting_ccy: VARCHAR
     fiscal_year_end_month: INTEGER
+    strategy: VARCHAR
 - name: main.concept_map
   columns:
     concept: VARCHAR

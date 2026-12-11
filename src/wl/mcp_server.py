@@ -78,6 +78,11 @@ TABLES = {
     "and fin_ttm; net debt takes off cash and short-term investments",
     "fin_gaps": "companies whose latest fiscal year misses concepts, or whose market cap is "
     "over 25% from the data source's (missing is a list)",
+    "profile": "one row per company: what kind of company it is. screen: established with a "
+    "profit (operating, else net) or positive free cash flow in most of its last three fiscal "
+    "years, else emerging with revenue of EUR 50m in the latest, else pre_revenue; strategy "
+    "is the watchlist's override (set_in_watchlist) or the screen; with the figures behind it "
+    "and funding's burns_cash",
     "funding": "one row per company: burns_cash (an operating loss and cash going out of "
     "operations over the same period, filed figures only), cash_burn (capex less operating "
     "cash flow) over the trailing twelve months where filed interim figures give every flow, "
@@ -272,6 +277,12 @@ def valuation_of(store: Store, slugs: list[str] | None) -> list[Row]:
     for slug in slugs or ():
         _check_slug(store, slug)
     return [row for row in valuation_rows(store) if slugs is None or row["slug"] in slugs]
+
+
+def profile_of(store: Store, slug: str) -> Row:
+    _check_slug(store, slug)
+    (row,) = store.query("SELECT * FROM profile WHERE slug = ?", [slug])
+    return _cleaned(row)
 
 
 def financials_of(store: Store, slug: str, years: int) -> Row:
@@ -751,8 +762,15 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
                 raise ToolError(str(exc)) from exc
 
     def changed(slug: str, result: live.Change) -> dict[str, object]:
-        (row,) = read(lambda store: valuation_of(store, [slug]))
-        return {"slug": slug, "report": result.report, "hints": result.hints, "valuation": row}
+        (valuation,) = read(lambda store: valuation_of(store, [slug]))
+        profile = read(lambda store: profile_of(store, slug))
+        return {
+            "slug": slug,
+            "report": result.report,
+            "hints": result.hints,
+            "valuation": valuation,
+            "profile": profile,
+        }
 
     @server.tool(annotations=_READ)
     def companies(group: str | None = None) -> list[dict[str, object]]:
@@ -779,7 +797,11 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
 
         Takes a minute or so. If its prices cannot be fetched the add is undone and the reason
         returned (usually a wrong ticker, yahoo symbol or isin); force=true keeps it anyway.
-        Returns the refresh report, hints for anything still missing, and its valuation row.
+        Returns the refresh report, hints for anything still missing, its valuation row and its
+        profile. Tell the user the profile's strategy and the figures behind it (profitable
+        years, years of positive free cash flow, revenue in EUR, whether it burns cash). Where
+        the figures misread the company (a turnaround, a single good year), offer to set
+        `strategy` in its entry with `update_company`; set it only when the user agrees.
         """
         return changed(
             company.slug, change(lambda: live.add_company(settings, company, force=force))
@@ -791,6 +813,7 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
 
         Fetches the company's data again; the change is undone if its prices fail.
         Get the current entry from `companies` first and change only what needs changing.
+        Returns the same as `add_company`.
         """
         return changed(
             company.slug, change(lambda: live.update_company(settings, company, force=force))

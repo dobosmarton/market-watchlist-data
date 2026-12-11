@@ -54,3 +54,8 @@ def test_duplicate_slugs_rejected() -> None:
 def test_bad_isin_rejected() -> None:
     with pytest.raises(ValidationError):
         Company.model_validate({**make_company().model_dump(), "isin": "not-an-isin"})
+
+
+def test_a_strategy_is_one_the_screen_knows() -> None:
+    with pytest.raises(ValidationError, match="strategy"):
+        Company.model_validate({**make_company().model_dump(), "strategy": "growth"})

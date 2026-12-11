@@ -111,6 +111,8 @@ def render(company: Company) -> list[str]:
         f"reporting_ccy: {_scalar(company.reporting_ccy)}",
         f"sources: {_flow(company.sources.model_dump())}",
     ]
+    if company.strategy is not None:
+        entry.append(f"strategy: {company.strategy}")
     return [f"  - {entry[0]}\n", *(f"    {line}\n" for line in entry[1:])]
 
 

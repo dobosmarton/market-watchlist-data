@@ -1,0 +1,63 @@
+MODEL (
+    name marts.profile,
+    kind VIEW
+);
+
+-- What kind of company each one is, screened from its own figures: one row per company.
+-- screen: established with a profit in most of its last three fiscal years on file (operating
+-- profit, else net income for a filer without the line, such as a bank; one year on file, as
+-- for a spin-off, counts as most), or positive free cash flow in most of them: a company that
+-- funds itself, though paying in shares keeps it at a loss (its quality parts weigh that);
+-- else emerging with revenue of at least EUR 50m in its latest fiscal year (at the latest
+-- rate); else pre_revenue. A company with no fiscal year has none.
+-- strategy is the watchlist entry's `strategy:` where the owner set one, else the screen.
+-- burns_cash and runway_years are marts.funding's.
+WITH limits AS (
+    SELECT 3 AS years, 50e6 AS emerging_revenue_eur
+),
+recent AS (
+    SELECT slug, period_end, ccy, revenue, coalesce(op_income, net_income) AS profit, fcf
+    FROM marts.fin_annual
+    QUALIFY row_number() OVER (PARTITION BY slug ORDER BY period_end DESC)
+        <= (SELECT years FROM limits)
+),
+record AS (
+    SELECT
+        slug,
+        max(period_end) AS fiscal_year_end,
+        count(*) AS years,
+        count(*) FILTER (WHERE profit > 0) AS profitable_years,
+        count(*) FILTER (WHERE fcf > 0) AS positive_fcf_years,
+        arg_max(ccy, period_end) AS ccy,
+        arg_max(revenue, period_end) AS revenue
+    FROM recent
+    GROUP BY slug
+),
+in_eur AS (
+    SELECT r.*, r.revenue / x.eur_rate AS revenue_eur
+    FROM record AS r
+    LEFT JOIN marts.fx_latest AS x ON x.quote = r.ccy
+),
+screened AS (
+    SELECT
+        e.*,
+        CASE
+            WHEN e.profitable_years > e.years / 2 OR e.positive_fcf_years > e.years / 2
+                THEN 'established'
+            WHEN e.revenue_eur >= l.emerging_revenue_eur THEN 'emerging'
+            ELSE 'pre_revenue'
+        END AS screen
+    FROM in_eur AS e
+    CROSS JOIN limits AS l
+)
+SELECT
+    c.slug,
+    coalesce(c.strategy, s.screen) AS strategy,
+    s.screen,
+    c.strategy IS NOT NULL AS set_in_watchlist,
+    s.fiscal_year_end, s.years, s.profitable_years, s.positive_fcf_years, s.ccy, s.revenue,
+    s.revenue_eur,
+    f.burns_cash, f.runway_years
+FROM main.companies AS c
+LEFT JOIN screened AS s ON s.slug = c.slug
+LEFT JOIN marts.funding AS f ON f.slug = c.slug
