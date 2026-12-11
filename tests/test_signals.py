@@ -8,9 +8,19 @@ import pytest
 from wl.models import InsiderTrade, PriceBar
 from wl.sources import edgar
 
-from .conftest import acme_facts, acme_prior_year, fixture_bytes, weighted_shares
+from .conftest import (
+    acme_facts,
+    acme_prior_year,
+    fixture_bytes,
+    per_year,
+    us_fact,
+    weighted_shares,
+    with_industry,
+)
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from wl.store import Row, Store
 
 
@@ -44,6 +54,12 @@ def price_signals(store: Store) -> Row:
 def signal_kinds(store: Store) -> dict[str, Row]:
     rows = store.query("SELECT * FROM signals WHERE slug = 'acme'")
     return {str(row["kind"]): row for row in rows}
+
+
+def signal_title(store: Store, kind: str) -> object:
+    """Return the title of ACME's signal of a kind, None without one."""
+    row = signal_kinds(store).get(kind)
+    return row["title"] if row else None
 
 
 def average(values: list[float], window: int, at: int) -> float:
@@ -144,6 +160,43 @@ def test_one_year_has_nothing_to_compare(listed: Store) -> None:
     assert signal_kinds(listed) == {}
 
 
+@pytest.mark.parametrize(
+    ("metric", "title"), [("ev_ebitda", "Net debt 5.0 times EBITDA"), ("pe", None)]
+)
+def test_net_debt_above_four_times_ebitda_is_a_signal_except_at_a_bank(
+    loaded: Store, tmp_path: Path, metric: str, title: str | None
+) -> None:
+    # 2bn of debt less 500m of cash, on 300m of EBITDA
+    loaded.replace_facts("acme", [
+        *acme_facts(without="LongTermDebtNoncurrent"),
+        us_fact("LongTermDebtNoncurrent", 2e9, start=None, end=date(2024, 12, 31)),
+    ])  # fmt: skip
+    with_industry(loaded, tmp_path, metric=metric)
+    assert signal_title(loaded, "leverage_high") == title
+
+
+@pytest.mark.parametrize(
+    ("cash_flow", "title"),
+    [
+        ([6e7, 5e7, 4e7], (
+            "Operating cash flow below net income in each of the last 3 fiscal years "
+            "(50% of it in all)"
+        )),
+        ([6e7, 1.2e8, 4e7], None),  # one year's cash flow above its profit
+    ],
+)  # fmt: skip
+def test_cash_flow_below_net_income_three_years_running_is_a_signal(
+    listed: Store, cash_flow: list[float], title: str | None
+) -> None:
+    listed.replace_facts("acme", [
+        *per_year("Revenues", [1e9] * 3),
+        *per_year("OperatingIncomeLoss", [2e8] * 3),
+        *per_year("NetIncomeLoss", [1e8] * 3),
+        *per_year("NetCashProvidedByUsedInOperatingActivities", cash_flow),
+    ])  # fmt: skip
+    assert signal_title(listed, "cash_conversion_low") == title
+
+
 def form4(name: str, accession: str, filed: date) -> list[InsiderTrade]:
     entry = edgar.Entry(
         cik=1234567, accession=accession, filed=filed, form="4", items="", period=None,
@@ -186,10 +239,41 @@ def test_filings_become_signals(loaded: Store) -> None:
     # the 6-K stays in raw_filings only: a foreign issuer files any press release as one
     assert [(row["kind"], row["title"]) for row in rows] == [
         ("current_report", "8-K: results; officer or director change"),
+        ("offering", "424B5: the prospectus of an offering under way"),
         ("new_report", "10-Q for the period ended 2026-06-30"),
         ("major_holder", "SCHEDULE 13G/A: a passive holder of 5% or more"),
     ]
     assert str(rows[0]["url"]).endswith("/000123456726000008/acme-8k.htm")
+
+
+def open_market_buy() -> InsiderTrade:
+    """Parse DOE JANE's buy of 1,000 shares on 16 Oct 2026, without the option award with it."""
+    trades = form4("form4_buy", "0001234567-26-000010", date(2026, 10, 20))
+    (buy,) = [trade for trade in trades if not trade.derivative]
+    return buy
+
+
+@pytest.mark.parametrize(
+    ("person", "days_later", "title"),
+    [
+        ("POE SAM", 90, (
+            "2 insiders bought shares in the open market between 16 Oct 2026 and 14 Jan 2027"
+        )),
+        ("POE SAM", 91, None),
+        ("POE SAM", 0, "2 insiders bought shares in the open market on 16 Oct 2026"),
+        ("DOE JANE", 10, None),  # one insider buying twice
+    ],
+)  # fmt: skip
+def test_insiders_buying_within_90_days_of_each_other_are_a_cluster(
+    loaded: Store, person: str, days_later: int, title: str | None
+) -> None:
+    first = open_market_buy()
+    second = first.model_copy(update={
+        "id": "0001234567-27-000001", "person": person,
+        "trade_date": first.trade_date + timedelta(days=days_later),
+    })  # fmt: skip
+    loaded.upsert_insider_trades([first, second])
+    assert signal_title(loaded, "insider_cluster") == title
 
 
 def test_an_amended_form4_replaces_the_trades_it_restates(loaded: Store) -> None:

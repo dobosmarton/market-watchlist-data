@@ -225,6 +225,7 @@ def test_exchange_announcements_and_bafin_trades_become_signals(loaded: Store) -
         ("bafin", "insider", "insider_sale"),
         ("newsweb", "insider", "insider_notice"),
         ("bafin", "insider", "insider_buy"),
+        ("bafin", "insider", "insider_cluster"),  # Poe's buy 80 days before Doe's
         ("newsweb", "filing", "new_report"),
         ("nasdaq", "filing", "new_report"),
         ("nasdaq", "filing", "major_holder"),

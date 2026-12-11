@@ -5,7 +5,8 @@ MODEL (
 
 -- What deserves attention, one row per signal, for the agent to start from.
 -- standing = true: a condition that holds as of the latest data, dated by that data;
--- standing = false: an event on that date. The thresholds are in `limits`.
+-- standing = false: an event on that date. The thresholds are in `limits`, and those for
+-- revenue and margins in `bucket_limits`, by the kind of company (marts.profile's strategy).
 -- Sources: prices, financials, SEC filings and Form 4s, BaFin directors' dealings, the
 -- announcements of Oslo Børs (NewsWeb) and Nasdaq Nordic, the results calendar, our own
 -- research notes (research/<slug>.yaml), our own trades (trades.yaml) and the decision score.
@@ -19,18 +20,57 @@ WITH limits AS (
         -20.0 AS drawdown_limit,        -- % at least this far below the 52-week high
         15.0 AS move_1m_limit,          -- % a month's return at least this large either way
         2.0 AS volume_limit,            -- the last 5 sessions' volume against the 50 before
-        -5.0 AS revenue_falling_limit,  -- % latest fiscal year against the one before, and
-                                        -- the trailing twelve months against that year
-        15.0 AS revenue_growing_limit,  -- %
-        2.0 AS margin_change_limit,     -- points of operating margin change, either way
         100.0 AS margin_range_limit,    -- % margins beyond this (tiny revenue) are not compared
         10.0 AS share_count_limit,      -- % the share count grew in the latest fiscal year
+        25.0 AS burn_change_limit,      -- % cash burn against a year before, either way
+        4.0 AS leverage_limit,          -- net debt over EBITDA
+        3 AS cash_lag_years,            -- fiscal years in a row of cash flow below net income
         250000.0 AS insider_sale_limit, -- EUR one person sold in the open market in a month
+        90 AS cluster_days,             -- open-market buys each within this many days of the
+        2 AS cluster_insiders,          -- one before, by at least this many people
         -15.0 AS holding_down_limit,    -- % a holding at least this far below its cost
         30.0 AS holding_up_limit        -- % a holding at least this far above its cost
 ),
+-- Revenue and margin thresholds by the kind of company: an established company's 15% growth
+-- would be a slowdown for an emerging one, whose margins also swing more on a smaller base;
+-- a pre-revenue company's revenue and margins say nothing yet. Against the year before, the
+-- fiscal year's or the latest twelve months':
+--   revenue_falling_limit, revenue_growing_limit  % revenue change
+--   margin_change_limit   points of operating margin change, either way
+--   acceleration_limit    % the latest quarter's growth on the same quarter a year before is
+--                         above or below the twelve months', as growth factors: 1 + 22% on
+--                         1 + 10% is 11% faster, as is 1 + 344% on 1 + 300%
+bucket_limits AS (
+    SELECT * FROM (VALUES
+        ('established', -5.0, 15.0, 2.0, 10.0),
+        ('emerging', 0.0, 50.0, 10.0, 20.0),
+        ('pre_revenue', NULL, NULL, NULL, NULL)
+    ) AS t(
+        strategy, revenue_falling_limit, revenue_growing_limit, margin_change_limit,
+        acceleration_limit
+    )
+),
 p AS (SELECT * FROM marts.price_signals CROSS JOIN limits),
-f AS (SELECT * FROM marts.fundamental_signals CROSS JOIN limits),
+f AS (
+    SELECT
+        s.*,
+        l.*,
+        b.* EXCLUDE (strategy),
+        r.bank,
+        coalesce(r.burns_cash, FALSE) AS burns_cash,
+        -- the latest twelve months against the twelve months a year before, where the
+        -- company's own interim figures give both; else against the latest fiscal year
+        coalesce(s.yoy_basis = 'ttm' AND s.yoy_revenue_growth_pct IS NOT NULL, FALSE)
+            AS revenue_year_on_year,
+        coalesce(s.yoy_basis = 'ttm' AND s.yoy_op_margin_change_pp IS NOT NULL, FALSE)
+            AS margin_year_on_year,
+        ((1 + s.quarter_revenue_growth_pct / 100) / (1 + s.yoy_revenue_growth_pct / 100) - 1)
+            * 100 AS revenue_acceleration_pct
+    FROM marts.fundamental_signals AS s
+    CROSS JOIN limits AS l
+    JOIN marts.profile AS r USING (slug)
+    JOIN bucket_limits AS b ON b.strategy = r.strategy
+),
 d AS (SELECT * FROM marts.dilution CROSS JOIN limits),
 -- open-market buys, one row per person and filing
 buys AS (
@@ -67,18 +107,46 @@ insiders AS (
     FROM sales CROSS JOIN limits
     WHERE value_eur >= insider_sale_limit
 ),
+-- runs of open-market buys, each within cluster_days of the one before: in the studies,
+-- several insiders buying at once said more than one alone
+buy_runs AS (
+    SELECT
+        *,
+        sum(CASE WHEN gap_days > cluster_days THEN 1 ELSE 0 END) OVER (
+            PARTITION BY slug ORDER BY date, person ROWS UNBOUNDED PRECEDING
+        ) AS run
+    FROM (
+        SELECT
+            *,
+            date_diff('day', lag(date) OVER (PARTITION BY slug ORDER BY date, person), date)
+                AS gap_days
+        FROM buys
+    ) AS b
+    CROSS JOIN limits
+),
+clusters AS (
+    SELECT
+        slug, run, min(date) AS first_date, max(date) AS date,
+        count(DISTINCT person) AS insiders, sum(value_eur) AS value_eur,
+        arg_max(url, date) AS url, any_value(source) AS source
+    FROM buy_runs
+    GROUP BY slug, run
+),
 -- Filings and announcements by what they say. Exchange categories are used loosely (results
 -- filed as "additional regulated information", contracts as press releases), so general news
 -- is an `announcement` unless its title is only an invitation, presentation or calendar.
 -- Buy-back reports, ex-dates, share counts and a foreign issuer's 6-K stay in raw_filings.
+-- An SEC offering is a registration (S-1, F-1), a shelf (S-3, F-3) or a prospectus (424B).
 filed AS (
     SELECT
         *,
         CASE
-            WHEN source = 'sec' AND form LIKE '6-K%' THEN NULL
             WHEN source = 'sec' AND form LIKE '8-K%' THEN 'current_report'
             WHEN source = 'sec' AND (form LIKE '%13D%' OR form LIKE '%13G%') THEN 'major_holder'
-            WHEN source = 'sec' THEN 'new_report'
+            WHEN source = 'sec' AND regexp_matches(form, '^([SF]-[13]|424B)') THEN 'offering'
+            WHEN source = 'sec' AND regexp_matches(form, '^(10-K|10-Q|20-F|40-F)')
+                THEN 'new_report'
+            WHEN source = 'sec' THEN NULL
             WHEN lower(form) LIKE '%managers%transaction%' THEN 'insider_notice'
             WHEN lower(form) LIKE '%inside information%' THEN 'inside_information'
             WHEN lower(form) LIKE '%major sharehold%' THEN 'major_holder'
@@ -183,7 +251,10 @@ found AS (
     UNION ALL
     SELECT
         slug, period_end, 'fundamental',
-        CASE WHEN revenue_growth_pct < 0 THEN 'revenue_falling' ELSE 'revenue_growing' END,
+        CASE
+            WHEN revenue_growth_pct <= revenue_falling_limit THEN 'revenue_falling'
+            ELSE 'revenue_growing'
+        END,
         printf('Revenue %+.1f%% in fiscal %d', revenue_growth_pct, fiscal_year),
         revenue_growth_pct, TRUE, 'financials', NULL
     FROM f
@@ -204,12 +275,33 @@ found AS (
         AND abs(op_margin_pct) <= margin_range_limit
         AND abs(op_margin_pct - op_margin_change_pp) <= margin_range_limit
 
-    -- the same two, for the trailing twelve months against the latest fiscal year: these move
-    -- after every quarter's results, the fiscal year's once a year
+    -- the same two over the latest twelve months, which move after every quarter's results,
+    -- the fiscal year's once a year: against the twelve months a year before, else against
+    -- the latest fiscal year
+    UNION ALL
+    SELECT
+        slug, yoy_end, 'fundamental',
+        CASE
+            WHEN yoy_revenue_growth_pct <= revenue_falling_limit THEN 'revenue_falling'
+            ELSE 'revenue_growing'
+        END,
+        printf(
+            'Revenue over the twelve months to %s %+.1f%% on the twelve months before',
+            strftime(yoy_end, '%-d %b %Y'), yoy_revenue_growth_pct
+        ),
+        yoy_revenue_growth_pct, TRUE, 'financials', NULL
+    FROM f
+    WHERE revenue_year_on_year
+        AND (yoy_revenue_growth_pct <= revenue_falling_limit
+            OR yoy_revenue_growth_pct >= revenue_growing_limit)
+
     UNION ALL
     SELECT
         slug, ttm_end, 'fundamental',
-        CASE WHEN ttm_revenue_change_pct < 0 THEN 'revenue_falling' ELSE 'revenue_growing' END,
+        CASE
+            WHEN ttm_revenue_change_pct <= revenue_falling_limit THEN 'revenue_falling'
+            ELSE 'revenue_growing'
+        END,
         printf(
             'Revenue over the twelve months to %s %+.1f%% against fiscal %d',
             strftime(ttm_end, '%-d %b %Y'), ttm_revenue_change_pct, fiscal_year
@@ -217,8 +309,25 @@ found AS (
         ttm_revenue_change_pct, TRUE,
         CASE WHEN ttm_source = 'filed' THEN 'financials' ELSE ttm_source END, NULL
     FROM f
-    WHERE ttm_revenue_change_pct <= revenue_falling_limit
-        OR ttm_revenue_change_pct >= revenue_growing_limit
+    WHERE NOT revenue_year_on_year
+        AND (ttm_revenue_change_pct <= revenue_falling_limit
+            OR ttm_revenue_change_pct >= revenue_growing_limit)
+
+    UNION ALL
+    SELECT
+        slug, yoy_end, 'fundamental',
+        CASE WHEN yoy_op_margin_change_pp < 0 THEN 'margin_down' ELSE 'margin_up' END,
+        printf(
+            'Operating margin over the twelve months to %s %+.1f points on the twelve months '
+            || 'before, to %.1f%%',
+            strftime(yoy_end, '%-d %b %Y'), yoy_op_margin_change_pp, yoy_op_margin_pct
+        ),
+        yoy_op_margin_change_pp, TRUE, 'financials', NULL
+    FROM f
+    WHERE margin_year_on_year
+        AND abs(yoy_op_margin_change_pp) >= margin_change_limit
+        AND abs(yoy_op_margin_pct) <= margin_range_limit
+        AND abs(yoy_op_margin_pct - yoy_op_margin_change_pp) <= margin_range_limit
 
     UNION ALL
     SELECT
@@ -233,9 +342,91 @@ found AS (
         ttm_op_margin_change_pp, TRUE,
         CASE WHEN ttm_source = 'filed' THEN 'financials' ELSE ttm_source END, NULL
     FROM f
-    WHERE abs(ttm_op_margin_change_pp) >= margin_change_limit
+    WHERE NOT margin_year_on_year
+        AND abs(ttm_op_margin_change_pp) >= margin_change_limit
         AND abs(ttm_op_margin_pct) <= margin_range_limit
         AND abs(ttm_op_margin_pct - ttm_op_margin_change_pp) <= margin_range_limit
+
+    -- the latest quarter's growth on the same quarter a year before, well above or below the
+    -- twelve months': growth turning, which the twelve months show only later
+    UNION ALL
+    SELECT
+        slug, quarter_end, 'fundamental',
+        CASE WHEN revenue_acceleration_pct > 0 THEN 'revenue_accelerating' ELSE 'revenue_slowing' END,
+        printf(
+            'Revenue in the quarter to %s %+.1f%% on the same quarter a year before, against '
+            || '%+.1f%% over the twelve months',
+            strftime(quarter_end, '%-d %b %Y'), quarter_revenue_growth_pct,
+            yoy_revenue_growth_pct
+        ),
+        revenue_acceleration_pct, TRUE, 'financials', NULL
+    FROM f
+    WHERE revenue_year_on_year AND abs(revenue_acceleration_pct) >= acceleration_limit
+
+    -- the breakouts of a company that has yet to earn its keep: the latest twelve months (or
+    -- fiscal year) in profit, or with cash coming in, after the twelve months before were not
+    UNION ALL
+    SELECT
+        slug, yoy_op_income_end, 'fundamental', 'turned_profitable',
+        printf(
+            'Operating profit of %.1fm %s over the twelve months to %s, after a loss of %.1fm '
+            || 'the twelve months before',
+            yoy_op_income / 1e6, ccy, strftime(yoy_op_income_end, '%-d %b %Y'),
+            -yoy_prior_op_income / 1e6
+        ),
+        yoy_op_income, TRUE, 'financials', NULL
+    FROM f
+    WHERE yoy_op_income > 0 AND yoy_prior_op_income < 0
+
+    UNION ALL
+    SELECT
+        slug, yoy_cfo_end, 'fundamental', 'cash_flow_positive',
+        printf(
+            'Operating cash flow of %.1fm %s over the twelve months to %s, after an outflow of '
+            || '%.1fm the twelve months before',
+            yoy_cfo / 1e6, ccy, strftime(yoy_cfo_end, '%-d %b %Y'), -yoy_prior_cfo / 1e6
+        ),
+        yoy_cfo, TRUE, 'financials', NULL
+    FROM f
+    WHERE yoy_cfo > 0 AND yoy_prior_cfo < 0 AND NOT bank
+
+    UNION ALL
+    SELECT
+        slug, yoy_cfo_end, 'fundamental',
+        CASE WHEN yoy_burn_change_pct < 0 THEN 'burn_falling' ELSE 'burn_rising' END,
+        printf(
+            'Cash burn over the twelve months to %s %+.0f%% on the twelve months before, to '
+            || '%.1fm %s',
+            strftime(yoy_cfo_end, '%-d %b %Y'), yoy_burn_change_pct, yoy_burn / 1e6, ccy
+        ),
+        yoy_burn_change_pct, TRUE, 'financials', NULL
+    FROM f
+    WHERE burns_cash AND NOT bank AND abs(yoy_burn_change_pct) >= burn_change_limit
+
+    -- a bank's debt is its raw material and its cash flows are its trade
+    UNION ALL
+    SELECT
+        v.slug, v.fin_period_end, 'fundamental', 'leverage_high',
+        printf('Net debt %.1f times EBITDA', v.net_debt_ebitda),
+        v.net_debt_ebitda, TRUE, 'financials', NULL
+    FROM marts.valuation AS v
+    JOIN marts.profile AS r USING (slug)
+    CROSS JOIN limits AS l
+    WHERE v.net_debt_ebitda > l.leverage_limit AND NOT r.bank
+
+    UNION ALL
+    SELECT
+        q.slug, q.period_end, 'fundamental', 'cash_conversion_low',
+        printf(
+            'Operating cash flow below net income in each of the last %d fiscal years '
+            || '(%.0f%% of it in all)',
+            q.cash_years, q.cash_conversion * 100
+        ),
+        q.cash_conversion, TRUE, 'financials', NULL
+    FROM marts.quality AS q
+    JOIN marts.profile AS r USING (slug)
+    CROSS JOIN limits AS l
+    WHERE q.cash_lags_profit AND q.cash_years >= l.cash_lag_years AND NOT r.bank
 
     UNION ALL
     SELECT
@@ -261,6 +452,23 @@ found AS (
         ),
         value_eur, FALSE, source, url
     FROM insiders
+
+    UNION ALL
+    SELECT
+        slug, date, 'insider', 'insider_cluster',
+        printf(
+            '%d insiders bought shares in the open market %s', insiders,
+            CASE
+                WHEN first_date = date THEN 'on ' || strftime(date, '%-d %b %Y')
+                ELSE printf(
+                    'between %s and %s',
+                    strftime(first_date, '%-d %b %Y'), strftime(date, '%-d %b %Y')
+                )
+            END
+        ),
+        value_eur, FALSE, source, url
+    FROM clusters CROSS JOIN limits
+    WHERE insiders >= cluster_insiders
 
     UNION ALL
     SELECT

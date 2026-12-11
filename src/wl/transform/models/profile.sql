@@ -15,6 +15,8 @@ MODEL (
 -- that is not settled before it says buy (marts.scores).
 -- strategy is the watchlist entry's `strategy:` where the owner set one, else the screen; it
 -- is the decision score's ruleset (marts.score_parts).
+-- bank: its industry is valued on P/E, as a bank's or an insurer's is: its debt is its raw
+-- material and its cash flows are its trade, so the score and the signals leave both alone.
 -- burns_cash and runway_years are marts.funding's.
 WITH limits AS (
     SELECT 3 AS years, 50e6 AS emerging_revenue_eur
@@ -62,6 +64,12 @@ SELECT
     c.strategy IS NOT NULL AS set_in_watchlist,
     s.settled, s.fiscal_year_end, s.years, s.profitable_years, s.positive_fcf_years, s.ccy,
     s.revenue, s.revenue_eur,
+    c.slug IN (
+        SELECT m.slug
+        FROM main.raw_industry_members AS m
+        JOIN main.raw_industries AS i ON i.key = m.industry
+        WHERE i.metric = 'pe'
+    ) AS bank,
     f.burns_cash, f.runway_years
 FROM main.companies AS c
 LEFT JOIN screened AS s ON s.slug = c.slug

@@ -34,7 +34,29 @@ MAX_FORM4 = 200  # new Form 4s fetched per company and run, newest first
 PAUSE_S = 0.1  # between Form 4 requests: the SEC allows at most 10 a second
 
 _REPORTS = ("10-K", "10-Q", "20-F", "40-F")
-_KEPT = (*_REPORTS, "8-K", "6-K", "SC 13D", "SC 13G", "SCHEDULE 13D", "SCHEDULE 13G")
+# selling new securities: a registration (S-1, F-1), a shelf to sell from later (S-3, F-3;
+# ASR when it takes effect at once) and the prospectus of an offering under way (424B1 and
+# 424B4 priced, 424B5 from a shelf). 424B2 is left out: banks file one for every structured
+# note.
+_REGISTRATIONS = ("S-1", "F-1")
+_SHELVES = ("S-3", "F-3", "S-3ASR", "F-3ASR")
+_PROSPECTUSES = ("424B1", "424B4", "424B5")
+_ACTIVE_HOLDERS = ("SC 13D", "SCHEDULE 13D")
+_PASSIVE_HOLDERS = ("SC 13G", "SCHEDULE 13G")
+_KEPT = (
+    *_REPORTS, *_REGISTRATIONS, *_SHELVES, *_PROSPECTUSES, *_ACTIVE_HOLDERS, *_PASSIVE_HOLDERS,
+    "8-K", "6-K",
+)  # fmt: skip
+# the plain words a filing's title adds to these forms' names
+_MEANINGS = {
+    **dict.fromkeys(_REGISTRATIONS, "a registration of new securities for sale"),
+    **dict.fromkeys(_SHELVES, "a shelf registration, to sell securities later"),
+    **dict.fromkeys(_PROSPECTUSES, "the prospectus of an offering under way"),
+    **dict.fromkeys(
+        _ACTIVE_HOLDERS, "a holder of 5% or more that may seek to influence the company"
+    ),
+    **dict.fromkeys(_PASSIVE_HOLDERS, "a passive holder of 5% or more"),
+}
 # Forms kept as filings, amendments included. Form 4s become insider trades instead.
 FORMS = frozenset((*_KEPT, *(f"{form}/A" for form in _KEPT)))
 INSIDER_FORMS = frozenset({"4", "4/A"})
@@ -126,11 +148,8 @@ def filing_title(form: str, items: str, period: date | None) -> str:
         return f"{form}: {'; '.join(named) or 'exhibits only'}"
     if base in _REPORTS:
         return f"{form} for the period ended {period}" if period else form
-    if "13D" in base:
-        return f"{form}: a holder of 5% or more that may seek to influence the company"
-    if "13G" in base:
-        return f"{form}: a passive holder of 5% or more"
-    return form
+    meaning = _MEANINGS.get(base)
+    return f"{form}: {meaning}" if meaning else form
 
 
 def filings_of(slug: str, entries: list[Entry]) -> list[Filing]:
@@ -235,7 +254,7 @@ def recent_filings(client: httpx.Client, cik: int, since: date) -> list[Entry]:
 
 
 class EdgarFilingsProvider:
-    """A company's filings since a date: reports, 8-Ks, 6-Ks and 5%-holder schedules."""
+    """A company's filings since a date: reports, 8-Ks, 6-Ks, offerings, 5%-holder schedules."""
 
     name = SOURCE
 

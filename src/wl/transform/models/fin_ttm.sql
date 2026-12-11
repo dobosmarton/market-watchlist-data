@@ -28,25 +28,10 @@ WITH latest_fy AS (
     SELECT * FROM marts.fin_annual
     QUALIFY row_number() OVER (PARTITION BY slug ORDER BY period_end DESC) = 1
 ),
-quarterly AS (
-    -- mapped interim values (10-Qs, or typed in financials/<slug>.yaml), one per concept and
-    -- period: best tag first, then the latest filing
-    SELECT f.slug, m.concept, m.kind, f.period_start, f.period_end, f.value
-    FROM main.raw_facts AS f
-    JOIN main.concept_map AS m ON m.tag = f.tag AND m.taxonomy IN (f.taxonomy, '*')
-    JOIN main.companies AS c ON c.slug = f.slug
-    WHERE (f.form LIKE '10-Q%' OR f.form = 'interim')
-      AND m.kind IN ('flow', 'instant')  -- a cover page's count has no period
-      AND f.unit IN (c.reporting_ccy, 'shares', c.reporting_ccy || '/shares')
-    QUALIFY row_number() OVER (
-        PARTITION BY f.slug, m.concept, f.period_start, f.period_end
-        ORDER BY m.priority, f.filed DESC NULLS LAST, f.value DESC
-    ) = 1
-),
 ytd AS (
     -- this fiscal year to date: flows that start right after the latest fiscal year end
     SELECT q.*, date_diff('day', q.period_start, q.period_end) AS days
-    FROM quarterly AS q
+    FROM marts.interim_facts AS q
     JOIN latest_fy AS y USING (slug)
     WHERE q.kind = 'flow'
       AND q.period_start BETWEEN y.period_end AND y.period_end + INTERVAL 7 DAY
@@ -56,7 +41,7 @@ prior_ytd AS (
     -- the same span a year earlier (filed as a comparative), matched within ten days
     SELECT t.slug, t.concept, p.value
     FROM ytd AS t
-    JOIN quarterly AS p
+    JOIN marts.interim_facts AS p
       ON p.slug = t.slug AND p.concept = t.concept AND p.kind = 'flow'
      AND abs(date_diff('day', p.period_end + INTERVAL 1 YEAR, t.period_end)) <= 10
      AND abs(date_diff('day', p.period_start, p.period_end) - t.days) <= 10
@@ -101,7 +86,7 @@ ytd_wide AS (
 ),
 newest_quarter AS (
     SELECT q.slug, max(q.period_end) AS period_end
-    FROM quarterly AS q
+    FROM marts.interim_facts AS q
     JOIN latest_fy AS y USING (slug)
     WHERE q.period_end > y.period_end
     GROUP BY q.slug
@@ -113,7 +98,7 @@ quarter_shares AS (
         q.slug,
         max(q.value) FILTER (WHERE q.concept = 'shares_diluted') AS shares_diluted,
         max(q.value) FILTER (WHERE q.concept = 'shares_basic') AS shares_basic
-    FROM quarterly AS q
+    FROM marts.interim_facts AS q
     JOIN newest_quarter AS n ON n.slug = q.slug AND n.period_end = q.period_end
     WHERE date_diff('day', q.period_start, q.period_end) BETWEEN 80 AND 100
     GROUP BY q.slug
@@ -163,7 +148,7 @@ sourced_lines AS (
     -- a data source's trusted trailing lines, only for companies that file no interim reports
     -- we read; where two lines give the same figure, the one closest to the filed year
     SELECT * FROM marts.interim_ttm
-    WHERE trusted AND slug NOT IN (SELECT slug FROM quarterly)
+    WHERE trusted AND slug NOT IN (SELECT slug FROM marts.interim_facts)
     QUALIFY row_number() OVER (PARTITION BY slug, concept ORDER BY abs(gap_pct), tag) = 1
 ),
 sourced AS (

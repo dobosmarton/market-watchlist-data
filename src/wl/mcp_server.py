@@ -82,7 +82,8 @@ TABLES = {
     "profit (operating, else net) or positive free cash flow in most of its last three fiscal "
     "years, else emerging with revenue of EUR 50m in the latest, else pre_revenue; strategy "
     "is the watchlist's override (set_in_watchlist) or the screen, and the score's ruleset; "
-    "settled: a profit in each of its last three fiscal years; with the figures behind it and "
+    "settled: a profit in each of its last three fiscal years; bank: its industry is valued "
+    "on P/E, so its debt and cash flows are left alone; with the figures behind it and "
     "funding's burns_cash",
     "funding": "one row per company: burns_cash (an operating loss and cash going out of "
     "operations over the same period, filed figures only), cash_burn (capex less operating "
@@ -96,8 +97,9 @@ TABLES = {
     "quality": "one row per company with a fiscal year: roc_pct (operating profit over equity "
     "plus net debt) and roe_pct, each the median of up to five fiscal years (roc_years, "
     "roe_years); over the last three (cash_years): cash_conversion (operating cash flow over "
-    "net income, null unless each year made a profit) and fcf_after_sbc_margin_pct (free "
-    "cash flow less share-based pay over revenue, null unless each year filed it)",
+    "net income, null unless each year made a profit), cash_lags_profit (operating cash flow "
+    "below net income in each of them) and fcf_after_sbc_margin_pct (free cash flow less "
+    "share-based pay over revenue, null unless each year filed it)",
     "strength": "one row per company: net_debt, ebitda and net_debt_ebitda (valuation's, "
     "reporting currency), interest_cover (the latest fiscal year's operating profit over "
     "interest) and share_growth_3y_pct (dilution's growth_3y_pct)",
@@ -115,7 +117,19 @@ TABLES = {
     "volume against usual, watchlist rank; *_bars_ago counts trading days",
     "fundamental_signals": "one row per company: latest fiscal year's revenue and net income "
     "growth, operating margin change (points), FCF margin, 3-year revenue CAGR; ttm_* compare "
-    "the trailing twelve months to ttm_end with that fiscal year (null where not trailing)",
+    "the trailing twelve months to ttm_end with that fiscal year (null where not trailing); "
+    "yoy_* compare the latest twelve months with the twelve months a year before (year_on_year,"
+    " yoy_basis ttm, else annual: the two latest fiscal years), quarter_revenue_growth_pct the "
+    "latest quarter with the same quarter a year before; yoy_burn is capex less operating "
+    "cash flow",
+    "year_on_year": "one row per company and flow (revenue, op_income, cfo, capex): value over "
+    "the twelve months to period_end against prior_value over the twelve months to prior_end "
+    "(basis ttm, from the company's own interim reports), else the latest fiscal year against "
+    "the one before (basis annual); quarter_value against prior_quarter_value: the newest "
+    "quarter past the fiscal year and the same quarter a year before; reporting currency",
+    "interim_facts": "one row per company, concept and period from its own interim reports "
+    "(10-Qs, or interim periods typed in financials/<slug>.yaml): flows year to date or for "
+    "a quarter, balance sheet items at the period end; reporting currency",
     "signals": "one row per notable event or standing condition: category, kind, title, value, "
     "and held (we hold shares of the company); the `signals` tool reads it",
     "raw_filings": "filings and announcements of the last year per company; source sec (form, "
@@ -875,12 +889,19 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         Start here for "what's new", "what changed" or "anything to watch?". Categories:
         price (200-day average crosses, golden/death crosses, new 52-week highs or lows,
         drawdowns of 20%+, monthly moves of 15%+, volume spikes), fundamental (revenue
-        growth or decline, operating margin change in the latest fiscal year, and the same for
-        the trailing twelve months against that year, dated by their last quarter; a share
-        count up 10% or more in the latest fiscal year), insider
-        (US Form 4 and German BaFin trades: open-market buys, and sales per person and month
-        from EUR 250k, value in EUR; Oslo and Nasdaq Nordic insider notices, without amounts)
-        and filing (SEC 8-Ks with their items, new reports, 13D/13G 5%-holder schedules; Oslo
+        growth or decline and operating margin change in the latest fiscal year and over the
+        latest twelve months, on limits by the kind of company and against the twelve months
+        a year before where the company's interim reports allow, else against that fiscal
+        year, dated by their last quarter; revenue_accelerating or revenue_slowing for the
+        latest quarter against the same quarter a year before; turned_profitable and
+        cash_flow_positive, burn_falling and burn_rising, leverage_high above 4 times EBITDA,
+        cash_conversion_low, and dilution for a share count up 10% or more in the latest
+        fiscal year), insider (US Form 4 and German BaFin trades: open-market buys, and sales
+        per person and month from EUR 250k, value in EUR; insider_cluster for two or more
+        insiders buying within 90 days of each other, value their EUR total; Oslo and Nasdaq
+        Nordic insider notices, without amounts) and filing (SEC 8-Ks with their items, new
+        reports, offerings (S-1, S-3, F-1, F-3, 424B prospectuses), 13D/13G 5%-holder
+        schedules; Oslo
         and Nasdaq Nordic inside information, financial reports and major-shareholding
         notices), calendar (results days, ex-dividend and dividend dates; Yahoo's dates are
         estimates, and a past results row is the day the company reported) and research
@@ -900,7 +921,8 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         event on its date, returned from `days` days back to `ahead` days on (for "who
         reports in the next two weeks?", category calendar with ahead 14). Check the data's
         date before calling it current. The detail behind them: price_signals,
-        fundamental_signals, insider_trades, raw_filings and calendar (via `query`).
+        fundamental_signals, year_on_year, insider_trades, raw_filings and calendar (via
+        `query`).
         """
         today = datetime.now(UTC).date()
         wanted = SignalFilter(slugs, category, days, ahead, held)

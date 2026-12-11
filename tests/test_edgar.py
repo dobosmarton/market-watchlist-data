@@ -37,17 +37,21 @@ def mock_submissions() -> respx.Route:
 
 
 @respx.mock
-def test_filings_keep_reports_current_reports_and_holder_schedules(client: httpx.Client) -> None:
+def test_filings_keep_reports_current_reports_offerings_and_holder_schedules(
+    client: httpx.Client,
+) -> None:
     mock_submissions()
     filings = edgar.EdgarFilingsProvider(client, SINCE).fetch(make_company())
-    # Form 4s become insider trades, a 144 is dropped, and so is the 10-Q from before SINCE
+    # Form 4s become insider trades; a 144, an S-8 (shares for staff) and the 10-Q from before
+    # SINCE are dropped
     assert [(f.form, f.date) for f in filings] == [
         ("8-K", date(2026, 10, 2)),
+        ("424B5", date(2026, 9, 10)),
         ("10-Q", date(2026, 8, 5)),
         ("SCHEDULE 13G/A", date(2026, 7, 1)),
         ("6-K", date(2026, 5, 1)),
     ]
-    current, report = filings[0], filings[1]
+    current, offering, report, holder, _ = filings
     assert current.title == "8-K: results; officer or director change"
     assert (current.items, current.id) == ("2.02,5.02,9.01", "0001234567-26-000008")
     assert current.url == f"{ARCHIVE}/000123456726000008/acme-8k.htm"
@@ -55,7 +59,8 @@ def test_filings_keep_reports_current_reports_and_holder_schedules(client: httpx
         "10-Q for the period ended 2026-06-30",
         date(2026, 6, 30),
     )
-    assert filings[2].url.endswith("/xslSCHEDULE_13G_X02/primary_doc.xml")  # the rendered page
+    assert offering.url.endswith("/000123456726000012/acme-424b5.htm")
+    assert holder.url.endswith("/xslSCHEDULE_13G_X02/primary_doc.xml")  # the rendered page
 
 
 @pytest.mark.parametrize(
@@ -68,6 +73,9 @@ def test_filings_keep_reports_current_reports_and_holder_schedules(client: httpx
         ("SC 13D", "", None, "SC 13D: a holder of 5% or more that may seek to influence the company"),  # noqa: E501
         ("SCHEDULE 13G", "", None, "SCHEDULE 13G: a passive holder of 5% or more"),
         ("6-K", "", None, "6-K"),
+        ("F-1/A", "", None, "F-1/A: a registration of new securities for sale"),
+        ("S-3ASR", "", None, "S-3ASR: a shelf registration, to sell securities later"),
+        ("424B4", "", None, "424B4: the prospectus of an offering under way"),
     ],
 )  # fmt: skip
 def test_filing_titles(form: str, items: str, period: date | None, title: str) -> None:

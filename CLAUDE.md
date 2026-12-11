@@ -23,7 +23,12 @@
   source adds a `UNION ALL` branch there; thresholds live in its `limits` CTE. Filings and
   insider trades are generic records with a `source` column (sec, bafin, newsweb, nasdaq);
   `signal_sources.py` picks a company's source from its CIK, ISIN and listing, and the
-  `filed` CTE in `signals.sql` classifies filings and exchange categories.
+  `filed` CTE in `signals.sql` classifies filings and exchange categories. Revenue and margin
+  thresholds go by the kind of company (`bucket_limits`, keyed by `marts.profile`'s strategy).
+  Trailing figures are compared with the twelve months a year before (`marts.year_on_year`,
+  over the company's own interim figures in `marts.interim_facts`), with the latest fiscal
+  year only where that cannot be had; a bank (`marts.profile`'s `bank`) gets no debt or cash
+  flow signals.
 - Calendar rows (`raw_calendar`) can be dated in the future, so the marts never compare with
   the current date; `signals_of` takes `today` and shows events up to `ahead` days on. A
   source's refresh replaces only its rows from today on (`replace_upcoming_calendar`).

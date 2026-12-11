@@ -13,6 +13,8 @@ MODEL (
 --   cash_conversion   operating cash flow over net income across the last three fiscal years
 --                     (cash_years); NULL unless each of them made a profit, as the ratio means
 --                     nothing over a loss
+--   cash_lags_profit  operating cash flow below net income in each of those years, the warning
+--                     of profits not backed by cash; NULL unless each made a profit
 --   fcf_after_sbc_margin_pct  free cash flow less share-based pay over revenue across the same
 --                     years; NULL unless each of them filed its share-based pay, since most
 --                     IFRS filers tag none and counting it as 0 would flatter them
@@ -43,10 +45,13 @@ cash AS (
     SELECT
         r.slug,
         max(r.fiscal_year) AS fiscal_year,
+        max(r.period_end) AS period_end,
         count(*) AS cash_years,
-        CASE WHEN count(*) FILTER (WHERE r.net_income > 0 AND r.cfo IS NOT NULL) = count(*)
-            THEN sum(r.cfo) / sum(r.net_income)
-        END AS cash_conversion,
+        -- cash against profit means nothing over a loss
+        count(*) FILTER (WHERE r.net_income > 0 AND r.cfo IS NOT NULL) = count(*)
+            AS profit_each_year,
+        sum(r.cfo) / sum(r.net_income) AS cfo_over_net_income,
+        bool_and(r.cfo < r.net_income) AS cfo_below_net_income,
         CASE
             WHEN count(*) FILTER (
                 WHERE r.fcf IS NOT NULL AND r.share_based_pay IS NOT NULL AND r.revenue > 0
@@ -60,7 +65,9 @@ cash AS (
 )
 
 SELECT
-    c.slug, c.fiscal_year, r.roc_pct, r.roc_years, r.roe_pct, r.roe_years, c.cash_years,
-    c.cash_conversion, c.fcf_after_sbc_margin_pct
+    c.slug, c.fiscal_year, c.period_end, r.roc_pct, r.roc_years, r.roe_pct, r.roe_years, c.cash_years,
+    CASE WHEN c.profit_each_year THEN c.cfo_over_net_income END AS cash_conversion,
+    CASE WHEN c.profit_each_year THEN c.cfo_below_net_income END AS cash_lags_profit,
+    c.fcf_after_sbc_margin_pct
 FROM cash AS c
 JOIN returns AS r USING (slug)

@@ -115,9 +115,9 @@ industry AS (
     JOIN main.raw_industries AS i ON i.key = m.industry
 ),
 
--- a bank (its industry valued on P/E) lives on its debt and its cash flows are its trade: it
--- is judged on its return on equity and its share count alone, and has no burn to fund
-banks AS (SELECT slug FROM industry WHERE metric = 'pe'),
+-- a bank (marts.profile) is judged on its return on equity and its share count alone, and
+-- has no burn to fund
+banks AS (SELECT slug FROM marts.profile WHERE bank),
 
 -- ---------------------------------------------------------------- the ruleset
 -- which ruleset scores a company (weights in marts.score_weights): its strategy, as

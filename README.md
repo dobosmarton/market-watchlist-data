@@ -387,15 +387,31 @@ thing worth a look, computed from the stored data whenever the marts build.
 - price: the close crossing its 200-day average, a golden or death cross, or a new 52-week
   high or low (dated events); a drawdown of 20% or more, a monthly move of 15% or more, or
   volume twice its usual level (conditions as of the latest close);
-- fundamental: revenue down 5% or up 15%, or the operating margin moving by 2 points or more,
-  in the latest fiscal year, and the same limits for the trailing twelve months against that
-  year (dated by the last quarter, so they can change after every results day); a share
-  count up 10% or more in the latest fiscal year;
+- fundamental: revenue falling or growing, or the operating margin moving, in the latest
+  fiscal year and over the latest twelve months. The limits follow the kind of company
+  (see [The decision score](#the-decision-score)): for an established one revenue down 5% or
+  up 15% and a margin moving 2 points; for an emerging one any fall, a rise of 50% and
+  10 points; none for a pre-revenue company. The twelve months are compared with the twelve
+  months a year before where the company's own interim reports give both (with a 10-Q
+  history of two years), otherwise with the latest fiscal year (dated by the last quarter,
+  so they can change after every results day). `revenue_accelerating` or `revenue_slowing`
+  when the latest quarter's growth on the same quarter a year before runs 10% (emerging:
+  20%) ahead of or behind the twelve months'. `turned_profitable` and `cash_flow_positive`
+  for twelve months (or a fiscal year) in operating profit or with operating cash coming in
+  after twelve months without; `burn_falling` or `burn_rising` for a company burning cash
+  whose burn moved 25% or more on the year before; `leverage_high` for net debt above 4
+  times EBITDA, and `cash_conversion_low` for operating cash flow below net income in each
+  of the last three fiscal years (neither for a bank); `dilution` for a share count up 10%
+  or more in the latest fiscal year;
 - insider: every open-market buy, and one person's open-market sales in a month once they
   reach €250k (US Form 4s, saying whether a 10b5-1 plan made them, and German directors'
-  dealings from BaFin); Oslo and Nasdaq Nordic insider notices, without amounts;
+  dealings from BaFin); `insider_cluster` when two or more insiders buy in the open market,
+  each buy within 90 days of the one before; Oslo and Nasdaq Nordic insider notices,
+  without amounts;
 - filing: each 8-K with its items named (results, officer change, deal ...), a new 10-K, 10-Q,
-  20-F or 40-F, and 13D/13G filings by holders of 5% or more; for Oslo and Nasdaq Nordic
+  20-F or 40-F, 13D/13G filings by holders of 5% or more, and `offering` for a registration
+  of new securities (S-1, F-1), a shelf to sell from later (S-3, F-3) or the prospectus of an
+  offering under way (424B1, 424B4, 424B5); for Oslo and Nasdaq Nordic
   listings, inside information, financial reports, major-shareholding notices and other
   announcements (not invitations, buy-back reports or share counts). Each links its source;
 - calendar: results days and ex-dividend and dividend dates from Yahoo Finance. `signals`
@@ -418,8 +434,8 @@ Every row also says whether you hold the company (`held`); those rows come first
 `signals(held=true)` lists only them.
 
 The thresholds sit at the top of `transform/models/signals.sql`, and the detail behind them is
-in the `price_signals`, `fundamental_signals`, `insider_trades`, `calendar`, `research`,
-`positions` and `trades` views and `raw_filings`, `raw_reviews` and `raw_checks`.
+in the `price_signals`, `fundamental_signals`, `year_on_year`, `insider_trades`, `calendar`,
+`research`, `positions` and `trades` views and `raw_filings`, `raw_reviews` and `raw_checks`.
 
 **Charts.** In Claude Desktop, `prices`, `financials` and `valuation` render as charts in the
 conversation, through [MCP Apps](https://modelcontextprotocol.io/specification/draft/extensions/apps):
@@ -526,7 +542,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 |---|---|---|---|
 | FX | ECB reference rates via Frankfurter | all currencies on the watchlist | none |
 | SEC financials | SEC EDGAR company facts (10-K, 20-F, 40-F) | SEC filers, including foreign issuers filing 20-F or 40-F | none, User-Agent required |
-| SEC filings | EDGAR submissions: 8-K, 6-K, 10-K/Q, 20-F, 40-F, 13D/13G | companies with a CIK | none, User-Agent required |
+| SEC filings | EDGAR submissions: 8-K, 6-K, 10-K/Q, 20-F, 40-F, 13D/13G, S-1, S-3, F-1, F-3, 424B1/4/5 | companies with a CIK | none, User-Agent required |
 | Insider trades | EDGAR Form 4 XML, one request per new filing | US domestic filers (foreign issuers file no Form 4) | none, User-Agent required |
 | Directors' dealings | BaFin database, CSV export by ISIN | German issuers (ISIN starting DE) | none |
 | Oslo announcements | Oslo Børs NewsWeb API, by ticker | Oslo listings (XOSL) | none; unofficial |
