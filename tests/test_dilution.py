@@ -7,13 +7,12 @@ import pytest
 
 from wl.models import MonthlyClose, PriceHistory, Split
 
-from .conftest import us_fact
+from .conftest import per_year
 
 if TYPE_CHECKING:
     from wl.models import Fact
     from wl.store import Row, Store
 
-LATEST_YEAR = 2024
 BASIC = "WeightedAverageNumberOfSharesOutstandingBasic"
 DILUTED = "WeightedAverageNumberOfDilutedSharesOutstanding"
 
@@ -25,14 +24,11 @@ def dilution(store: Store) -> Row:
 
 def counts(*shares: float) -> list[Fact]:
     """ACME's fiscal years to its latest, oldest first: revenue and the weighted share count."""
-    first = LATEST_YEAR - len(shares) + 1
     return [
-        us_fact(tag, value, start=date(year, 1, 1), end=date(year, 12, 31), unit=unit)
-        for year, count in enumerate(shares, start=first)
-        for tag, value, unit in (
-            ("Revenues", 2e9, "USD"), (BASIC, count, "shares"), (DILUTED, count, "shares"),
-        )
-    ]  # fmt: skip
+        *per_year("Revenues", [2e9] * len(shares)),
+        *per_year(BASIC, list(shares), unit="shares"),
+        *per_year(DILUTED, list(shares), unit="shares"),
+    ]
 
 
 def listed_since(store: Store, day: date) -> None:

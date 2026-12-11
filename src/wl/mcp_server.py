@@ -81,8 +81,8 @@ TABLES = {
     "profile": "one row per company: what kind of company it is. screen: established with a "
     "profit (operating, else net) or positive free cash flow in most of its last three fiscal "
     "years, else emerging with revenue of EUR 50m in the latest, else pre_revenue; strategy "
-    "is the watchlist's override (set_in_watchlist) or the screen; with the figures behind it "
-    "and funding's burns_cash",
+    "is the watchlist's override (set_in_watchlist) or the screen; settled: a profit in each "
+    "of its last three fiscal years; with the figures behind it and funding's burns_cash",
     "funding": "one row per company: burns_cash (an operating loss and cash going out of "
     "operations over the same period, filed figures only), cash_burn (capex less operating "
     "cash flow) over the trailing twelve months where filed interim figures give every flow, "
@@ -92,6 +92,14 @@ TABLES = {
     "average basic shares of each fiscal year on today's share basis: growth_1y_pct (the "
     "latest fiscal year against the one before), growth_3y_pct (a year, over three years), "
     "growth_pct the faster of the two; a year that began before the listing is no base",
+    "quality": "one row per company with a fiscal year: roc_pct (operating profit over equity "
+    "plus net debt) and roe_pct, each the median of up to five fiscal years (roc_years, "
+    "roe_years); over the last three (cash_years): cash_conversion (operating cash flow over "
+    "net income, null unless each year made a profit) and fcf_after_sbc_margin_pct (free "
+    "cash flow less share-based pay over revenue, null unless each year filed it)",
+    "strength": "one row per company: net_debt, ebitda and net_debt_ebitda (valuation's, "
+    "reporting currency), interest_cover (the latest fiscal year's operating profit over "
+    "interest) and share_growth_3y_pct (dilution's growth_3y_pct)",
     "valuation": "one row per company: ratios on fin_ttm; money in the reporting currency "
     "except price and market_cap_quote (quote currency) and market_cap_eur (EUR); full units; "
     "market cap counts market_cap_shares (weighted basic shares, or a newer cover page's "
@@ -148,12 +156,12 @@ TABLES = {
     "yearly): ev_ebitda, pe, ev_sales, firms",
     "score_weights": "the decision score's rulesets (established, cash_burning, early_stage): "
     "one row per ruleset and part with its weight; each ruleset's weights add up to 1",
-    "score_parts": "one row per company and part of the decision score (thesis, history, "
-    "peers, funding, dilution, long_term, hype; only the parts of the company's ruleset): "
-    "score from -2 to +2, weight, reason, ruleset",
+    "score_parts": "one row per company and part of the decision score (thesis, quality, "
+    "history, peers, strength, funding, dilution, long_term, hype; only the parts of the "
+    "company's ruleset): score from -2 to +2, weight, reason, ruleset",
     "scores": "one row per company: the decision score (0-100), verdict (buy, hold, sell or "
     "null), gate, coverage_pct, parts, ruleset, action in words, the main reasons, the "
-    "buy_from and sell_to thresholds",
+    "company's buy_from (75 for an established company not settled, else 65) and sell_to",
     "score_log": "the scores' history: one row per day a refresh logged them and company "
     "(score, verdict, gate, held, thresholds, ruleset: null before rulesets, when every "
     "company was established); never rewritten, kept when a company leaves; score_part_log "
@@ -409,19 +417,18 @@ def score_of(store: Store, slug: str) -> Row:
         "ORDER BY weight DESC, part",
         [slug],
     )
-    funding = store.query("SELECT * FROM funding WHERE slug = ?", [slug])
-    dilution = store.query("SELECT * FROM dilution WHERE slug = ?", [slug])
     history = store.query("SELECT * FROM own_valuation WHERE slug = ? ORDER BY metric", [slug])
-    industry = store.query("SELECT * FROM peer_valuation WHERE slug = ?", [slug])
 
     return {
         **_cleaned(found[0]),
         "parts": [_cleaned(row) for row in parts],
         "own_history": [_cleaned(row) for row in history],
-        "industry": _cleaned(industry[0]) if industry else None,
+        "industry": _company_row(store, "peer_valuation", slug),
         "peers": _peers_of(store, slug),
-        "funding": _cleaned(funding[0]) if funding else None,
-        "dilution": _cleaned(dilution[0]) if dilution else None,
+        "funding": _company_row(store, "funding", slug),
+        "dilution": _company_row(store, "dilution", slug),
+        "quality": _company_row(store, "quality", slug),
+        "strength": _company_row(store, "strength", slug),
     }
 
 
@@ -510,8 +517,7 @@ def industries_of(store: Store) -> list[Row]:
 
 def position_row(store: Store, slug: str) -> Row | None:
     """Return our open position in one company, or None when we hold none."""
-    found = store.query("SELECT * FROM positions WHERE slug = ?", [slug])
-    return _cleaned(found[0]) if found else None
+    return _company_row(store, "positions", slug)
 
 
 def trades_of(store: Store, slug: str | None) -> list[Row]:
@@ -657,6 +663,19 @@ def _in_millions(row: Row) -> Row:
         key: clean(value / _MILLION if key in _IN_MILLIONS and isinstance(value, float) else value)
         for key, value in row.items()
     }
+
+
+# marts with at most one row per company
+type _CompanyTable = Literal[
+    "peer_valuation", "funding", "dilution", "quality", "strength", "positions"
+]
+
+
+def _company_row(store: Store, table: _CompanyTable, slug: str) -> Row | None:
+    """Return a company's row of a table with one row per company, or None without one."""
+    query = f"SELECT * FROM {table} WHERE slug = ?"  # noqa: S608  (one of our table names)
+    found = store.query(query, [slug])
+    return _cleaned(found[0]) if found else None
 
 
 def _cleaned(row: Row) -> Row:
@@ -911,20 +930,25 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         """Rank every company by its decision score: consider buying, holding or selling.
 
         Start here for "what should I buy or sell?". score runs from 0 to 100 with 50
-        neutral; verdict is buy from 65, sell up to 35, hold between. action says it in words,
-        for a company the owner holds and for one they do not. It weighs graded parts, each a
-        fair comparison: our thesis, today's multiple against the company's own history and
-        against its industry's peers, how long its cash lasts (funding), how fast its share
-        count grows (dilution), the industry's long-term trend and its hype cycle (peak hype
-        counts against). ruleset says which parts and weights apply: established (thesis
-        30%, history 25%, peers 20%, long-term 15%, hype 10%), cash_burning (an operating
-        loss with cash going out: funding and dilution added) or early_stage (an industry
-        valued on price to net cash: funding and dilution, no history part, funding weighing
-        most after the thesis); the weights are in the score_weights table. Buy needs a view
-        our research has formed: an open or weakened thesis never scores it, and an open one
-        that would says "research first" in action. coverage_pct says how much of
-        the weight had data; a verdict needs the thesis and one valuation part (history or
-        peers). Companies with a verdict are listed first, then those without, each by
+        neutral; verdict is buy from buy_from (65, or 75 for an established company without
+        a profit in each of its last three fiscal years), sell up to 35, hold between. action
+        says it in words, for a company the owner holds and for one they do not. It weighs
+        graded parts, each a fair comparison: our thesis, how good the business is (quality)
+        and how safe its balance sheet (strength) on fixed thresholds, today's multiple
+        against the company's own history and against its industry's peers, how long its
+        cash lasts (funding), how fast its share count grows (dilution), the industry's
+        long-term trend and its hype cycle (peak hype counts against). While quality is
+        negative, history and peers count only against: cheap needs quality. ruleset says
+        which parts and weights apply: established (thesis 30%, quality 20%, history 15%,
+        peers 15%, strength 10%, long-term 5%, hype 5%), cash_burning (an operating loss
+        with cash going out: funding and dilution instead of quality and strength) or
+        early_stage (an industry valued on price to net cash: funding and dilution, no
+        history part, funding weighing most after the thesis); the weights are in the
+        score_weights table. Buy needs a view our research has formed: an open or weakened
+        thesis never scores it, and an open one that would says "research first" in action.
+        coverage_pct says how much of the weight had data; a verdict needs the thesis and one
+        valuation part (history or peers). Companies with a verdict are listed first, then
+        those without, each by
         score. reasons are the two parts that move the score most. It is a screen on our
         research and filed figures, not a finished valuation; for the full picture of one
         company: `score`.
@@ -935,16 +959,19 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
     def score(slug: str) -> dict[str, object]:
         """One company's decision score in full: each part with its reason and the data.
 
-        parts: those of its ruleset among thesis, history, peers, funding, dilution,
-        long_term and hype, each from -2 (against buying) to +2 (for) with its weight and
-        reason.
+        parts: those of its ruleset among thesis, quality, history, peers, strength, funding,
+        dilution, long_term and hype, each from -2 (against buying) to +2 (for) with its
+        weight and reason.
         own_history: today's multiples against the company's monthly history (percentile 10 =
         cheaper than in nine months of ten). industry: its multiple against the peer median
         or the aggregated industry average. peers: each peer's multiple from its report and on
         trailing figures (excluded ones say why). funding: its cash burn and how many years
         its cash and short-term investments last (runway_years), as of balance_sheet_end.
-        dilution: its share count's growth over the last year and a year over three years,
-        shown for every company, whether or not its ruleset scores it.
+        dilution: its share count's growth over the last year and a year over three years.
+        quality: its return on capital (or equity), cash conversion and free cash flow after
+        share-based pay. strength: its net debt over EBITDA, interest cover and share count
+        over three years. These three are shown for every company, whether or not its
+        ruleset scores them.
         """
         return read(lambda store: score_of(store, slug))
 

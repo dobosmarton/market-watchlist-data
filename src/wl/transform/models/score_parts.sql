@@ -10,7 +10,14 @@ MODEL (
 --   history     today's multiple against the company's own monthly history (at least
 --               min_history_months); a cyclical industry uses the cycle-adjusted multiple
 --   peers       the same multiple against its industry's peer median, or the aggregated
---               industry average at half strength when too few peers have figures
+--               industry average at half strength when too few peers have figures, on a log
+--               scale: half the median counts as far for as double the median against
+--   quality     how good the business is (marts.quality), on fixed thresholds: return on
+--               capital, cash conversion and free cash flow after share-based pay, averaged
+--               (no part without the return); a bank on its return on equity alone
+--   strength    how safe its balance sheet is (marts.strength): its debt (the worse of net
+--               debt over EBITDA and interest cover) and its share count over three years,
+--               averaged; a bank on its share count alone
 --   funding     how many years its cash lasts at its own burn (marts.funding), for a
 --               company that burns cash: under two years counts against, more counts for,
 --               up to funding_cap (a long runway is no reason to buy)
@@ -20,17 +27,19 @@ MODEL (
 --   long_term   the industry's structural trend over five to ten years
 --   hype        the market's mood around the industry: peak hype counts against
 -- Each company is scored on one ruleset (see ruleset_of), whose weights are in
--- marts.score_weights; a part its ruleset does not list has no row. A part without its data
--- has no row either, nor one whose figure is not a finite number (a NaN would clamp to a full
--- +2 or -2, since it sorts above every number); marts.scores re-weights the rest. metric names
--- the multiple behind the history and peers parts; scale_version and ruleset are logged with
--- each part.
+-- marts.score_weights; a part its ruleset does not list has no row. Cheap needs quality:
+-- while a company's quality part is negative, its history and peers parts count only
+-- against it, never for. A part without its data has no row either, nor one whose figure is
+-- not a finite number (a NaN would clamp to a full +2 or -2, since it sorts above every
+-- number); marts.scores re-weights the rest. metric names the multiple behind the history
+-- and peers parts; scale_version and ruleset are logged with each part.
 WITH limits AS (
     SELECT
         2.0 AS score_cap,           -- a part scores from -score_cap to +score_cap
         36 AS min_history_months,   -- three years of month-ends
         25.0 AS history_step,       -- percentile points per score point (50th = 0)
-        25.0 AS peers_step,         -- % from the peer median per score point
+        1.25 AS peers_step_ratio,   -- times the peer median per point against; its inverse
+                                    -- (0.8 times) is a point for
         0.5 AS broad_strength,      -- the aggregated average counts this much of the peers'
         0.5 AS checks_strength,     -- at most this much of a score point from the checks
         2.0 AS runway_neutral_years, -- years of cash that score 0
@@ -39,9 +48,24 @@ WITH limits AS (
         10.0 AS dilution_neutral_pct, -- % a year the share count grows at a score of 0
         10.0 AS dilution_step_pct,  -- % a year per score point
         1.0 AS dilution_cap,        -- the most a flat or shrinking share count counts for
+        10.0 AS return_neutral_pct, -- % return on capital (on equity for a bank) scoring 0
+        5.0 AS return_step_pct,     -- % of return per score point
+        1.0 AS conversion_neutral,  -- operating cash flow per unit of net income scoring 0
+        0.25 AS conversion_step,    -- per score point
+        5.0 AS fcf_margin_neutral_pct, -- % of revenue left after capex and share-based pay
+        5.0 AS fcf_margin_step_pct, -- % of revenue per score point
+        2.0 AS leverage_neutral,    -- net debt over EBITDA scoring 0
+        1.0 AS leverage_step,       -- turns of EBITDA per score point
+        4.0 AS cover_neutral,       -- operating profit over interest scoring 0
+        1.5 AS cover_step,          -- turns of interest per score point
+        3.0 AS share_step_pct,      -- % a year the share count grows per point against
+        -- the most a warning counts for: high cash conversion, low debt, a high cover and
+        -- buybacks show a danger is absent, which is no reason to buy
+        1.0 AS warning_cap,
         -- raise it when what a part's points mean changes (a step, a cap, a mapping), so the
-        -- track record can tell logged scores on different scales apart
-        1 AS scale_version
+        -- track record can tell logged scores on different scales apart. 2: peers on a log
+        -- scale, history and peers capped at 0 while quality is negative
+        2 AS scale_version
 ),
 
 -- the scales: how many points each reading is worth
@@ -151,10 +175,13 @@ history AS (
 peers AS (
     SELECT
         v.slug, 'peers' AS part, v.metric,
-        greatest(-l.score_cap, least(l.score_cap,
-            -v.relative_pct / l.peers_step
-            * CASE v.basis WHEN 'broad' THEN l.broad_strength ELSE 1.0 END
-        )) AS score,
+        CASE
+            WHEN v.value <= 0 THEN l.score_cap  -- its enterprise value is below its net cash
+            ELSE greatest(-l.score_cap, least(l.score_cap,
+                -ln(1 + v.relative_pct / 100) / ln(l.peers_step_ratio)
+                * CASE v.basis WHEN 'broad' THEN l.broad_strength ELSE 1.0 END
+            ))
+        END AS score,
         CASE
             WHEN v.metric = 'price_cash' AND v.value < 1
                 THEN printf('It trades below its net cash: its price to net cash of %.1f is '
@@ -249,6 +276,113 @@ dilution AS (
     WHERE isfinite(d.growth_pct)
 ),
 
+-- ---------------------------------------------------------------- quality and strength
+-- a bank (its industry valued on P/E) lives on its debt and its cash flows are its trade, so
+-- it is judged on its return on equity and its share count alone
+banks AS (SELECT slug FROM industry WHERE metric = 'pe'),
+
+-- each input of the two parts with its scale: direction 1 when more is better, -1 when less
+-- is; cap the most it counts for; applies_to all companies, banks or the others. Rows of one
+-- input are alternatives (return) or measures of one danger (debt), shown in position order.
+inputs AS (
+    SELECT
+        q.slug, 'quality' AS part, 'return' AS input, 1 AS position, 'others' AS applies_to,
+        q.roc_pct AS figure, 1 AS direction, l.return_neutral_pct AS neutral,
+        l.return_step_pct AS step, l.score_cap AS cap,
+        printf('return on capital of %.0f%% (median of %d fiscal year%s)', q.roc_pct,
+            q.roc_years, CASE WHEN q.roc_years = 1 THEN '' ELSE 's' END) AS text
+    FROM marts.quality AS q CROSS JOIN limits AS l
+
+    UNION ALL
+    SELECT
+        q.slug, 'quality', 'return', 1, 'banks', q.roe_pct, 1, l.return_neutral_pct,
+        l.return_step_pct, l.score_cap,
+        printf('return on equity of %.0f%% (median of %d fiscal year%s)', q.roe_pct,
+            q.roe_years, CASE WHEN q.roe_years = 1 THEN '' ELSE 's' END)
+    FROM marts.quality AS q CROSS JOIN limits AS l
+
+    UNION ALL
+    SELECT
+        q.slug, 'quality', 'conversion', 2, 'others', q.cash_conversion, 1,
+        l.conversion_neutral, l.conversion_step, l.warning_cap,
+        printf('operating cash flow %.1f times net income over %d fiscal year%s',
+            q.cash_conversion, q.cash_years, CASE WHEN q.cash_years = 1 THEN '' ELSE 's' END)
+    FROM marts.quality AS q CROSS JOIN limits AS l
+
+    UNION ALL
+    SELECT
+        q.slug, 'quality', 'free_cash_flow', 3, 'others', q.fcf_after_sbc_margin_pct, 1,
+        l.fcf_margin_neutral_pct, l.fcf_margin_step_pct, l.score_cap,
+        printf('free cash flow after share-based pay %.0f%% of revenue over %d fiscal year%s',
+            q.fcf_after_sbc_margin_pct, q.cash_years,
+            CASE WHEN q.cash_years = 1 THEN '' ELSE 's' END)
+    FROM marts.quality AS q CROSS JOIN limits AS l
+
+    UNION ALL
+    SELECT
+        s.slug, 'strength', 'debt', 1, 'others',
+        CASE
+            WHEN s.net_debt <= 0 THEN 0.0
+            WHEN s.ebitda <= 0 THEN CAST('Infinity' AS DOUBLE)
+            ELSE s.net_debt_ebitda
+        END,
+        -1, l.leverage_neutral, l.leverage_step, l.warning_cap,
+        CASE
+            WHEN s.net_debt <= 0 THEN 'net cash'
+            WHEN s.ebitda <= 0 THEN 'net debt and no EBITDA to carry it'
+            ELSE printf('net debt %.1f times EBITDA', s.net_debt_ebitda)
+        END
+    FROM marts.strength AS s CROSS JOIN limits AS l
+
+    UNION ALL
+    SELECT
+        s.slug, 'strength', 'debt', 2, 'others', s.interest_cover, 1, l.cover_neutral,
+        l.cover_step, l.warning_cap,
+        printf('operating profit %.1f times its interest in fiscal %d', s.interest_cover,
+            s.fiscal_year)
+    FROM marts.strength AS s CROSS JOIN limits AS l
+    WHERE coalesce(s.net_debt > 0, TRUE)  -- with net cash, its cash could repay the debt
+
+    UNION ALL
+    SELECT
+        s.slug, 'strength', 'shares', 3, 'all', s.share_growth_3y_pct, -1, 0.0,
+        l.share_step_pct, l.warning_cap,
+        printf('share count %+.1f%% a year over three years', s.share_growth_3y_pct)
+    FROM marts.strength AS s CROSS JOIN limits AS l
+),
+
+-- each input graded; a NULL figure drops out, as does a NaN, while an infinite one (debt and
+-- no EBITDA) takes the full score. The two debt measures warn of one danger, so the worse
+-- of them counts.
+graded AS (
+    SELECT
+        i.slug, i.part, i.input,
+        min(i.position) AS position,
+        min(greatest(-l.score_cap, least(i.cap,
+            i.direction * (i.figure - i.neutral) / i.step
+        ))) AS score,
+        string_agg(i.text, ', ' ORDER BY i.position) AS text
+    FROM inputs AS i
+    CROSS JOIN limits AS l
+    LEFT JOIN banks AS b USING (slug)
+    WHERE NOT isnan(i.figure)
+        AND i.applies_to IN ('all', CASE WHEN b.slug IS NULL THEN 'others' ELSE 'banks' END)
+    GROUP BY i.slug, i.part, i.input
+),
+
+-- each part is the average of its graded inputs. Cash conversion and free cash flow refine a
+-- return: on their own they make no quality part, as high conversion only rules out a danger.
+quality_and_strength AS (
+    SELECT
+        slug, part, NULL AS metric,
+        avg(score) AS score,
+        CASE part WHEN 'quality' THEN 'Quality: ' ELSE 'Strength: ' END
+        || string_agg(text, '; ' ORDER BY position) || '.' AS reason
+    FROM graded
+    GROUP BY slug, part
+    HAVING part = 'strength' OR bool_or(input = 'return')
+),
+
 -- ---------------------------------------------------------------- the ruleset
 -- which ruleset scores a company (weights in marts.score_weights): early_stage when its
 -- industry is valued on price to net cash; cash_burning when it burns cash and its industry
@@ -273,13 +407,34 @@ parts AS (
     UNION ALL SELECT * FROM peers
     UNION ALL SELECT * FROM funding
     UNION ALL SELECT * FROM dilution
+    UNION ALL SELECT * FROM quality_and_strength
     UNION ALL SELECT * FROM long_term
     UNION ALL SELECT * FROM hype
-)
+),
 
 -- a part the company's ruleset does not list drops out here
-SELECT p.slug, p.part, p.metric, w.weight, p.score, p.reason, l.scale_version, r.ruleset
-FROM parts AS p
-JOIN ruleset_of AS r USING (slug)
-JOIN marts.score_weights AS w ON w.ruleset = r.ruleset AND w.part = p.part
+weighed AS (
+    SELECT p.*, w.weight, r.ruleset
+    FROM parts AS p
+    JOIN ruleset_of AS r USING (slug)
+    JOIN marts.score_weights AS w ON w.ruleset = r.ruleset AND w.part = p.part
+),
+
+-- cheap needs quality: cheapness alone picks companies that are cheap for a reason
+backed AS (
+    SELECT
+        w.*,
+        w.part IN ('history', 'peers') AND w.score > 0 AND w.slug IN (
+            SELECT slug FROM weighed WHERE part = 'quality' AND score < 0
+        ) AS cheap_without_quality
+    FROM weighed AS w
+)
+
+SELECT
+    b.slug, b.part, b.metric, b.weight,
+    CASE WHEN b.cheap_without_quality THEN 0.0 ELSE b.score END AS score,
+    b.reason || CASE WHEN b.cheap_without_quality
+        THEN ' It counts for nothing while the quality part is negative.' ELSE '' END AS reason,
+    l.scale_version, b.ruleset
+FROM backed AS b
 CROSS JOIN limits AS l

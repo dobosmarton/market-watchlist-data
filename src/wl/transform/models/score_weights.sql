@@ -12,15 +12,19 @@ MODEL (
 --   cash_burning  it makes an operating loss with cash going out (marts.funding), in an
 --                 industry not valued on P/E: the usual parts, how long its cash lasts and
 --                 how fast its share count grows
---   established   every other company
--- Dilution takes its weight from the two industry readings: share issuance by small
--- loss-makers is a better-tested warning than those judgements.
+--   established   every other company: cheap on its own history and against its peers, and
+--                 how good and how safe the business is
+-- Quality, strength and dilution take their weight from the two industry readings, which are
+-- untested judgement: cheapness with quality, and share issuance by small loss-makers, are
+-- better-tested findings.
 SELECT * FROM (VALUES
     ('established', 'thesis', 0.30),
-    ('established', 'history', 0.25),
-    ('established', 'peers', 0.20),
-    ('established', 'long_term', 0.15),
-    ('established', 'hype', 0.10),
+    ('established', 'quality', 0.20),
+    ('established', 'history', 0.15),
+    ('established', 'peers', 0.15),
+    ('established', 'strength', 0.10),
+    ('established', 'long_term', 0.05),
+    ('established', 'hype', 0.05),
     ('cash_burning', 'thesis', 0.30),
     ('cash_burning', 'history', 0.20),
     ('cash_burning', 'peers', 0.15),

@@ -54,7 +54,8 @@
   score: `peer_valuation`'s fallback takes such a company's fiscal year.
 - The decision score (`marts.score_parts`, `marts.scores`) only compares a company with its
   own history, its own figures (cash against its burn, `marts.funding`; its share count
-  against earlier years, `marts.dilution`), its own industry's peers or our readings of that
+  against earlier years, `marts.dilution`; its returns and debt on fixed thresholds,
+  `marts.quality` and `marts.strength`), its own industry's peers or our readings of that
   industry; never add a part that compares it with the watchlist's other companies. Each company is scored on one ruleset (established,
   cash_burning, early_stage), picked in `score_parts.sql` from its industry's metric and its
   funding, never by slug; the weights of each live only in `marts.score_weights`. Industry files

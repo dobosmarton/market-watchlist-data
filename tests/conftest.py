@@ -250,6 +250,27 @@ def acme_facts(*, without: str | None = None) -> list[Fact]:
     return [fact for fact in facts if fact.tag != without]
 
 
+LATEST_YEAR = 2024  # ACME's latest fiscal year, as acme_facts gives it
+
+
+def per_year(tag: str, values: list[float], *, unit: str = "USD") -> list[Fact]:
+    """One flow fact a fiscal year of ACME's, oldest first, the last for its latest year."""
+    first = LATEST_YEAR - len(values) + 1
+    return [
+        us_fact(tag, value, start=date(year, 1, 1), end=date(year, 12, 31), unit=unit)
+        for year, value in enumerate(values, start=first)
+    ]
+
+
+def year_ends(tag: str, values: list[float]) -> list[Fact]:
+    """One balance-sheet fact at each of ACME's fiscal year ends, oldest first."""
+    first = LATEST_YEAR - len(values) + 1
+    return [
+        us_fact(tag, value, start=None, end=date(year, 12, 31))
+        for year, value in enumerate(values, start=first)
+    ]
+
+
 def weighted_shares(shares: float, year: int) -> Fact:
     """ACME's weighted average diluted share count over fiscal `year`."""
     return us_fact(

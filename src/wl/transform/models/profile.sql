@@ -10,6 +10,9 @@ MODEL (
 -- funds itself, though paying in shares keeps it at a loss (its quality parts weigh that);
 -- else emerging with revenue of at least EUR 50m in its latest fiscal year (at the latest
 -- rate); else pre_revenue. A company with no fiscal year has none.
+-- settled: a profit in each of its last three fiscal years, so not on cash flow alone, not a
+-- turnaround and not a record shorter than three years; the score asks more of a company
+-- that is not settled before it says buy (marts.scores).
 -- strategy is the watchlist entry's `strategy:` where the owner set one, else the screen.
 -- burns_cash and runway_years are marts.funding's.
 WITH limits AS (
@@ -46,7 +49,8 @@ screened AS (
                 THEN 'established'
             WHEN e.revenue_eur >= l.emerging_revenue_eur THEN 'emerging'
             ELSE 'pre_revenue'
-        END AS screen
+        END AS screen,
+        e.profitable_years = l.years AS settled
     FROM in_eur AS e
     CROSS JOIN limits AS l
 )
@@ -55,8 +59,8 @@ SELECT
     coalesce(c.strategy, s.screen) AS strategy,
     s.screen,
     c.strategy IS NOT NULL AS set_in_watchlist,
-    s.fiscal_year_end, s.years, s.profitable_years, s.positive_fcf_years, s.ccy, s.revenue,
-    s.revenue_eur,
+    s.settled, s.fiscal_year_end, s.years, s.profitable_years, s.positive_fcf_years, s.ccy,
+    s.revenue, s.revenue_eur,
     f.burns_cash, f.runway_years
 FROM main.companies AS c
 LEFT JOIN screened AS s ON s.slug = c.slug

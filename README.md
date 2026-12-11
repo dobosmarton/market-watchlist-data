@@ -173,8 +173,10 @@ company, never from the watchlist's own average:
 | Part | Compares |
 |---|---|
 | Thesis | your view in the research notes, and the checks passed and failed |
+| Quality | return on capital, cash conversion and free cash flow after share-based pay |
 | Own history | today's multiple against the company's own month-ends over up to ten years |
 | Peers | the same multiple against the median of its narrow industry's peers |
+| Strength | its debt against its earnings and interest, and its share count over three years |
 | Funding | how many years its cash lasts at its own burn |
 | Dilution | how fast its share count grows |
 | Long-term trend | the industry's structural outlook over five to ten years |
@@ -185,12 +187,14 @@ Which parts count, and how much, depends on the company's ruleset:
 | Part | Established | Cash-burning | Early-stage |
 |---|---|---|---|
 | Thesis | 30% | 30% | 35% |
-| Own history | 25% | 20% | |
-| Peers | 20% | 15% | 15% |
+| Quality | 20% | | |
+| Own history | 15% | 20% | |
+| Peers | 15% | 15% | 15% |
+| Strength | 10% | | |
 | Funding | | 15% | 20% |
 | Dilution | | 10% | 10% |
-| Long-term trend | 15% | 5% | 10% |
-| Hype cycle | 10% | 5% | 10% |
+| Long-term trend | 5% | 5% | 10% |
+| Hype cycle | 5% | 5% | 10% |
 
 - **Early-stage**: its industry is valued on price to net cash, for companies that live on
   the cash they raised. They issue shares during the year, so month-ends priced on the last
@@ -198,12 +202,17 @@ Which parts count, and how much, depends on the company's ruleset:
 - **Cash-burning**: any other company with an operating loss and cash going out of its
   operations, unless its industry is valued on P/E (a bank's operating cash flow says
   nothing of how it is funded).
-- **Established**: every other company.
+- **Established**: every other company. Cheap needs quality: while its quality part is
+  negative, its own history and peers parts count only against it, since cheapness alone
+  picks companies that are cheap for a reason.
 
 Each part scores from -2 to +2 with its reason in words; the score is 50 + 25 times their
 weighted average. A part without data is left out and its weight shared by the rest
 (`coverage_pct` says how much was present). From 65 the verdict is buy, up to 35 sell, hold
-between. Buy needs a view your research has formed: an open or a weakened thesis never scores
+between. An established company without a profit in each of its last three fiscal years
+(not `settled` in `profile`: a turnaround, a company established on its cash flow alone, a
+shorter record) needs 75 for buy, as the less certain its figures, the wider the margin a
+buy should ask for. Buy needs a view your research has formed: an open or a weakened thesis never scores
 it, and an open one whose score reaches buy says "research first" instead (also a `research`
 row in the signals). Without the thesis and one valuation part (own history or peers) there
 is no verdict, in every ruleset. The weights sit in `transform/models/score_weights.sql`,
@@ -211,6 +220,21 @@ the thresholds at the top of `score_parts.sql` and `scores.sql`.
 
 What feeds it:
 
+- **Quality** (the `quality` table), on fixed thresholds: return on capital (operating
+  profit over equity plus net debt, the median of up to five fiscal years) scores 0 at 10%
+  and a point for each 5% more; operating cash flow over net income across three years
+  scores 0 at 1 and a point against for each 0.25 less (left out after a loss year, and
+  worth +1 at most, as high conversion only rules out a danger); free cash flow less
+  share-based pay over revenue across three years scores 0 at 5% and a point for each 5%
+  more (left out unless share-based pay is filed for each year). The part is their average,
+  and there is none without the return. A bank (an industry valued on P/E) is judged on its
+  return on equity alone.
+- **Strength** (the `strength` table): net debt over EBITDA scores 0 at 2 and a point for
+  each turn less (+1 at most, net cash included, down to -2 from 4); operating profit over
+  interest scores 0 at 4, a point against for each 1.5 less and +1 at most. Only the worse
+  of the two counts, and with net cash interest cover is left out. The share count's yearly growth over
+  three years counts a point against for each 3% (buybacks up to a point for). The part is
+  the average of the two; a bank's is its share count alone.
 - **Own history**: `wl refresh history` fetches ten years of monthly closes and ECB rates;
   `valuation_history` values each month-end on the annual report that was out by then.
   A company needs three years of month-ends (and so several fiscal years of figures; type
@@ -253,7 +277,9 @@ What feeds it:
   or on its trailing filings when no annual report gives today's share count, as after a
   spin-off. Until then the comparison on trailing figures counts only where the company's
   trailing multiple is within 25% of its own report (`peer_valuation.trusted`). With too few
-  usable peers the aggregated industry average stands in at half strength.
+  usable peers the aggregated industry average stands in at half strength. The part counts
+  on a log scale, a point for each 1.25 times: 0.8 times the median is +1 and 1.25 times
+  -1, so half the median counts as far for as double the median against.
 - **Aggregated industry averages**: `wl refresh benchmarks` downloads the regional
   industry tables of Aswath Damodaran (NYU Stern), shown beside the peer median. They are
   updated each January. Credit: Aswath Damodaran, Stern School of Business, New York

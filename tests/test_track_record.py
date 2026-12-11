@@ -116,10 +116,10 @@ def test_logging_records_every_score_and_its_parts(loaded: Store) -> None:
 
     written = loaded.log_scores()
 
-    (part,) = loaded.query("SELECT part, weight, scale_version FROM score_part_log")
+    (part,) = loaded.query("SELECT weight, scale_version FROM score_part_log WHERE part = 'thesis'")
     assert written == 1  # ACME; euro-co has no research notes, so no score
     assert logged(loaded)[0]["as_of"] == date(2026, 10, 27)  # the scores' price date
-    assert (part["part"], float(str(part["weight"])), part["scale_version"]) == ("thesis", 0.3, 1)
+    assert (float(str(part["weight"])), part["scale_version"]) == (0.3, 2)
 
 
 def test_logging_records_the_ruleset_of_each_score(loaded: Store) -> None:
@@ -155,7 +155,18 @@ def test_logging_again_the_same_day_replaces_that_day(loaded: Store) -> None:
     loaded.log_scores()
 
     (row,) = logged(loaded)
-    assert row["score"] == pytest.approx(100.0)  # thesis +2.0 alone
+    (current,) = loaded.query("SELECT score FROM scores")
+    assert row["score"] == current["score"]  # the strengthened thesis's
+
+
+def test_the_quality_and_strength_parts_are_carried_into_the_outcomes(loaded: Store) -> None:
+    with_logged(loaded, "acme", date(2025, 1, 20), 70.0, "buy", quality=1.5, strength=-0.5)
+
+    (row,) = loaded.query(
+        "SELECT DISTINCT quality, strength FROM score_outcomes WHERE slug = 'acme'"
+    )
+
+    assert row == {"quality": 1.5, "strength": -0.5}
 
 
 def test_a_new_day_is_added_and_the_old_one_kept(loaded: Store) -> None:

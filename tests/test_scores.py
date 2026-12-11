@@ -18,16 +18,19 @@ from wl.models import (
 from wl.sources.trades import TradeEntry, to_trades
 
 from .conftest import (
+    LATEST_YEAR,
     Fields,
     acme_facts,
     acme_prior_year,
     burning_year,
     half_year,
     manual_fact,
+    per_year,
     us_fact,
     weighted_shares,
     with_industry,
     with_notes,
+    year_ends,
 )
 
 if TYPE_CHECKING:
@@ -38,6 +41,9 @@ if TYPE_CHECKING:
 
 TODAY = date(2026, 11, 28)
 REPORTED = 18.333  # ACME's own EV/EBITDA: (50 x 100m shares + 500m net debt) / 300m
+QUARTER_BELOW = math.log(0.75) / math.log(0.8)  # the peers part 25% below the median: +1.29
+ACME_STRENGTH = 1 / 3  # net debt 500m over EBITDA 300m: 1.67 times, a third of a point for
+STRONG_QUALITY = 5 / 3  # strong_record's: return on capital +2, conversion +1, cash flow +2
 
 
 # ---------------------------------------------------------------- helpers
@@ -49,6 +55,41 @@ def reported_peers(*ebitdas: float, **figures: float) -> list[Fields]:
             "cash": 100.0, "debt": 300.0, "source_url": "https://example.com/report", **figures}}
         for n, e in zip("ABC", ebitdas, strict=True)
     ]  # fmt: skip
+
+
+def shifted(day: date | None, years: int) -> date | None:
+    """Move a day `years` years on (back, when negative); no day stays none."""
+    return day.replace(year=day.year + years) if day else None
+
+
+def acme_year(year: int) -> list[Fact]:
+    """ACME's fiscal 2024 as acme_facts gives it, moved to fiscal `year`."""
+    years = year - LATEST_YEAR
+    return [
+        fact.model_copy(update={
+            "period_start": shifted(fact.period_start, years),
+            "period_end": shifted(fact.period_end, years),
+        })
+        for fact in acme_facts()
+    ]  # fmt: skip
+
+
+def settled_record() -> list[Fact]:
+    """ACME's fiscal 2022 to 2024, each like acme_facts' 2024: a profit in each, so settled."""
+    return [*acme_year(2022), *acme_year(2023), *acme_facts()]
+
+
+def strong_record() -> list[Fact]:
+    """Give the settled record 500m of equity and 20m a year of share-based pay.
+
+    That is a return on capital of 20%, cash conversion of 5 and free cash flow after
+    share-based pay of 19% of revenue.
+    """
+    return [
+        *settled_record(),
+        *year_ends("StockholdersEquity", [5e8] * 3),
+        *per_year("ShareBasedCompensation", [2e7] * 3),
+    ]
 
 
 def figures(symbol: str, multiple: float, slug: str | None = None) -> ListingFigures:
@@ -159,7 +200,7 @@ def test_the_thesis_part_is_our_view_plus_the_record_of_checks(
 ) -> None:
     with_notes(loaded, view)  # one check judged, and it passed: half a point more
 
-    assert parts(loaded) == {"thesis": score}
+    assert parts(loaded)["thesis"] == score
 
 
 def test_the_thesis_part_says_why(loaded: Store) -> None:
@@ -227,12 +268,26 @@ def test_a_latest_close_that_is_not_a_number_scores_no_valuation_part(
 
 
 # ---------------------------------------------------------------- its peers
-def test_peers_count_a_quarter_below_the_median_as_one_point(loaded: Store, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("peers", "score"),
+    [((20.0, 22.917, 30.0), 1.0), ((12.0, 14.667, 16.0), -1.0)],
+    ids=["a fifth below the median", "a quarter above it"],
+)
+def test_peers_count_a_point_for_each_quarter_on_a_log_scale(
+    loaded: Store, tmp_path: Path, peers: tuple[float, float, float], score: float
+) -> None:
+    with_notes(loaded)
+    with_industry(loaded, tmp_path)
+    with_peers(loaded, *peers)  # ACME at 18.3x
+
+    assert parts(loaded)["peers"] == pytest.approx(score, abs=1e-3)
+
+
+def test_the_peers_part_says_how_far_from_the_median_it_is(loaded: Store, tmp_path: Path) -> None:
     with_notes(loaded)
     with_industry(loaded, tmp_path)
     with_peers(loaded, 20.0, 24.444, 30.0)  # 18.3x against a median of 24.4x
 
-    assert parts(loaded)["peers"] == pytest.approx(1.0, abs=1e-3)
     assert reasons(loaded)["peers"] == (
         "EV/EBITDA of 18.3 is 25% below the median of 3 Widgets peers (24.4, on trailing "
         "twelve-month figures)."
@@ -262,7 +317,10 @@ def test_without_trusted_peers_the_broad_average_stands_in_at_half_strength(
     with_peers(loaded, 20.0, 24.444, 30.0, company=9.0)
     with_benchmark(loaded, 15.0)
 
-    assert parts(loaded)["peers"] == pytest.approx(-0.444, abs=1e-3)  # 18.3x against 15x, halved
+    # 18.3x against 15x on the log scale, halved
+    assert parts(loaded)["peers"] == pytest.approx(
+        -math.log(18.333 / 15) / math.log(1.25) / 2, abs=1e-3
+    )
     assert reasons(loaded)["peers"].endswith(
         "its peers wait for figures from their reports, since its multiple on trailing figures is "
         "51% off its own report."
@@ -361,7 +419,7 @@ def test_a_company_is_compared_with_its_peers_on_price_to_net_cash(
 
     assert (row["basis"], row["value"]) == ("peers", pytest.approx(5.0))
     assert row["peer_median"] == pytest.approx(6.667, abs=1e-3)
-    assert parts(loaded)["peers"] == pytest.approx(1.0, abs=1e-3)
+    assert parts(loaded)["peers"] == pytest.approx(QUARTER_BELOW, abs=1e-3)
     assert reasons(loaded)["peers"] == (
         "Price to net cash of 5.0 is 25% below the median of 3 Widgets peers (6.7, on trailing "
         "twelve-month figures)."
@@ -587,21 +645,161 @@ def test_the_score_tool_shows_the_funding_behind_its_part(loaded: Store) -> None
     assert (funding["burns_cash"], funding["runway_years"]) == (True, pytest.approx(2.0))
 
 
+# ---------------------------------------------------------------- quality and strength
+def with_equity(store: Store, equity: float) -> None:
+    """Give ACME's fiscal 2024 this equity and no cash flow, so its quality is its return.
+
+    The return is operating profit of 200m over the equity and 500m of net debt.
+    """
+    store.replace_facts("acme", [
+        *acme_facts(without="NetCashProvidedByUsedInOperatingActivities"),
+        *year_ends("StockholdersEquity", [equity]),
+    ])  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("equity", "score"), [(5e8, 2.0), (1.5e9, 0.0), (3.5e9, -1.0)], ids=["20%", "10%", "5%"]
+)
+def test_a_return_on_capital_of_a_tenth_is_neutral_and_each_five_points_more_one_for(
+    loaded: Store, equity: float, score: float
+) -> None:
+    with_equity(loaded, equity)
+
+    assert parts(loaded)["quality"] == pytest.approx(score)
+
+
+def test_the_quality_part_is_the_average_of_its_inputs(loaded: Store) -> None:
+    loaded.replace_facts("acme", strong_record())
+
+    assert parts(loaded)["quality"] == pytest.approx(STRONG_QUALITY, abs=1e-3)
+
+
+def test_the_quality_part_names_its_inputs(loaded: Store) -> None:
+    loaded.replace_facts("acme", strong_record())
+
+    assert reasons(loaded)["quality"] == (
+        "Quality: return on capital of 20% (median of 3 fiscal years); operating cash flow 5.0 "
+        "times net income over 3 fiscal years; free cash flow after share-based pay 19% of "
+        "revenue over 3 fiscal years."
+    )
+
+
+def test_without_a_return_there_is_no_quality_part(loaded: Store) -> None:
+    # ACME files no equity: cash conversion alone only rules out a danger
+    assert "quality" not in parts(loaded)
+
+
+def test_a_bank_is_judged_on_its_return_on_equity_alone(loaded: Store, tmp_path: Path) -> None:
+    loaded.replace_facts("acme", [*acme_facts(), *year_ends("StockholdersEquity", [1e9])])
+    with_industry(loaded, tmp_path, metric="pe")
+
+    assert reasons(loaded)["quality"] == (
+        "Quality: return on equity of 10% (median of 1 fiscal year)."
+    )
+
+
+def test_a_banks_strength_leaves_its_debt_out(loaded: Store, tmp_path: Path) -> None:
+    with_industry(loaded, tmp_path, metric="pe")
+
+    assert "strength" not in parts(loaded)
+
+
+def test_net_debt_of_twice_ebitda_is_neutral_and_each_turn_less_a_point_for(loaded: Store) -> None:
+    assert parts(loaded)["strength"] == pytest.approx(ACME_STRENGTH, abs=1e-3)
+
+
+def test_the_worse_of_leverage_and_interest_cover_counts(loaded: Store) -> None:
+    # operating profit 200m covers 100m of interest twice: -4/3, worse than its leverage
+    loaded.replace_facts("acme", [*acme_facts(), *per_year("InterestExpense", [1e8])])
+
+    assert parts(loaded)["strength"] == pytest.approx(-4 / 3, abs=1e-3)
+
+
+def test_net_cash_counts_a_point_and_leaves_interest_cover_out(loaded: Store) -> None:
+    investments = us_fact("ShortTermInvestments", 1.5e9, start=None, end=date(2024, 12, 31))
+    interest = per_year("InterestExpense", [1e8])
+    loaded.replace_facts("acme", [*acme_facts(), investments, *interest])
+
+    assert (parts(loaded)["strength"], reasons(loaded)["strength"]) == (1.0, "Strength: net cash.")
+
+
+def test_net_debt_without_ebitda_counts_fully_against(loaded: Store) -> None:
+    loss = per_year("OperatingIncomeLoss", [-2e8])  # EBITDA: -200m + 100m of depreciation
+    loaded.replace_facts("acme", [*acme_facts(without="OperatingIncomeLoss"), *loss])
+
+    assert parts(loaded)["strength"] == -2.0
+
+
+@pytest.mark.parametrize(
+    ("shares_2021", "score"),
+    [(1e8 / 0.97**3, 1.0), (1e8 / 1.03**3, -1.0)],
+    ids=["3% a year bought back", "3% a year issued"],
+)
+def test_shares_bought_back_count_for_strength_and_shares_issued_against(
+    loaded: Store, shares_2021: float, score: float
+) -> None:
+    year_2021 = [
+        us_fact("Revenues", 2e9, start=date(2021, 1, 1), end=date(2021, 12, 31)),
+        weighted_shares(shares_2021, 2021),
+    ]
+    loaded.replace_facts("acme", [*acme_facts(), *year_2021])
+
+    assert parts(loaded)["strength"] == pytest.approx((ACME_STRENGTH + score) / 2, abs=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("peers", "score"),
+    [((36.0, 40.0, 50.0), 0.0), ((8.0, 9.0, 10.0), -2.0)],
+    ids=["cheap counts for nothing", "dear still counts against"],
+)
+def test_while_quality_is_negative_the_peers_part_counts_only_against(
+    loaded: Store, tmp_path: Path, peers: tuple[float, float, float], score: float
+) -> None:
+    with_equity(loaded, 7.5e9)  # a return on capital of 2.5%: quality -1.5
+    with_industry(loaded, tmp_path)
+    with_peers(loaded, *peers)
+
+    assert parts(loaded)["peers"] == score
+
+
+def test_a_cheap_part_that_counts_for_nothing_says_why(loaded: Store, tmp_path: Path) -> None:
+    with_equity(loaded, 7.5e9)
+    with_industry(loaded, tmp_path)
+    with_peers(loaded, 36.0, 40.0, 50.0)
+
+    assert reasons(loaded)["peers"].endswith(
+        "It counts for nothing while the quality part is negative."
+    )
+
+
+def test_the_score_tool_shows_the_quality_and_strength_behind_their_parts(loaded: Store) -> None:
+    with_notes(loaded)
+
+    detail = score_of(loaded, "acme")
+
+    assert (
+        cast("Row", detail["quality"])["cash_conversion"],
+        cast("Row", detail["strength"])["net_debt_ebitda"],
+    ) == (5.0, 1.67)  # the tool rounds to two decimals
+
+
 # ---------------------------------------------------------------- the score
 def test_missing_parts_share_out_their_weight(loaded: Store, tmp_path: Path) -> None:
     with_notes(loaded, "strengthened")  # thesis +2.0, weight 0.30
     with_industry(loaded, tmp_path)
-    with_peers(loaded, 20.0, 24.444, 30.0)  # peers +1.0, weight 0.20
+    with_peers(loaded, 20.0, 24.444, 30.0)  # peers weight 0.15; strength weight 0.10
 
     row = verdict(loaded)
 
-    assert row["score"] == pytest.approx(50 + 25 * (0.3 * 2 + 0.2 * 1) / 0.5, abs=0.01)  # 90
-    assert row["coverage_pct"] == pytest.approx(50.0)
+    weighted = 0.3 * 2 + 0.15 * QUARTER_BELOW + 0.1 * ACME_STRENGTH
+    assert row["score"] == pytest.approx(50 + 25 * weighted / 0.55, abs=0.01)  # 87.6
+    assert row["coverage_pct"] == pytest.approx(55.0)
     assert (row["verdict"], row["action"]) == ("buy", "consider buying")
     assert str(row["reasons"]).startswith("Our view is strengthened")  # the part that moves it most
 
 
 def test_a_weakened_thesis_never_scores_buy(loaded: Store, tmp_path: Path) -> None:
+    loaded.replace_facts("acme", strong_record())  # settled: buy from 65
     with_notes(loaded, "weakened")  # thesis -1.0
     with_industry(
         loaded, tmp_path,
@@ -612,11 +810,13 @@ def test_a_weakened_thesis_never_scores_buy(loaded: Store, tmp_path: Path) -> No
 
     row = verdict(loaded)
 
-    assert float(str(row["score"])) > 65  # 50 + 25 x (-0.3 + 0.4 + 0.3 + 0.1) / 0.75
+    # 50 + 25 x (-0.3 + 0.2 x 5/3 quality + 0.3 peers + 0.1 x 1/3 strength + 0.1 + 0.05) / 0.85
+    assert float(str(row["score"])) > 65
     assert (row["verdict"], row["gate"]) == ("hold", "a weakened thesis cannot score buy")
 
 
 def test_an_open_thesis_says_research_first_instead_of_buy(loaded: Store, tmp_path: Path) -> None:
+    loaded.replace_facts("acme", strong_record())  # settled: buy from 65
     with_notes(loaded, "open")  # thesis +0.5 (the check that passed)
     with_industry(loaded, tmp_path)
     with_peers(loaded, 36.0, 40.0, 50.0)  # peers +2.0
@@ -624,11 +824,11 @@ def test_an_open_thesis_says_research_first_instead_of_buy(loaded: Store, tmp_pa
     row = verdict(loaded)
     (signal,) = loaded.query("SELECT kind, title FROM signals WHERE category = 'score'")
 
-    assert float(str(row["score"])) > 65  # 50 + 25 x (0.15 + 0.4) / 0.5
+    assert float(str(row["score"])) > 65  # 50 + 25 x (0.15 + 0.2 x 5/3 + 0.3 + 0.1/3) / 0.75
     assert (row["verdict"], row["action"]) == ("hold", "research first")
     assert str(row["gate"]).startswith("an open thesis cannot score buy")
     assert signal["kind"] == "research"
-    assert str(signal["title"]).startswith("Score 78 of 100: research first. ")
+    assert str(signal["title"]).startswith("Score 77 of 100: research first. ")
 
 
 def test_an_open_thesis_below_buy_is_an_ordinary_hold(loaded: Store, tmp_path: Path) -> None:
@@ -638,9 +838,37 @@ def test_an_open_thesis_below_buy_is_an_ordinary_hold(loaded: Store, tmp_path: P
 
     row = verdict(loaded)
 
-    assert row["score"] == pytest.approx(57.5, abs=0.01)  # 50 + 25 x 0.15 / 0.5
+    assert row["score"] == pytest.approx(50 + 25 * (0.15 + 0.1 * ACME_STRENGTH) / 0.55, abs=0.01)
     assert (row["verdict"], row["gate"], row["action"]) == ("hold", None, "not buying now")
     assert loaded.query("SELECT * FROM signals WHERE category = 'score'") == []
+
+
+def test_a_company_not_profitable_in_each_of_three_years_needs_75_for_buy(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_notes(loaded, "strengthened")
+    with_industry(loaded, tmp_path)
+    with_peers(loaded, 12.0, 14.667, 16.0)  # peers -1: a score of 72 on one fiscal year
+
+    row = verdict(loaded)
+
+    assert (row["verdict"], row["buy_from"], row["gate"]) == (
+        "hold", 75.0,
+        "a company without a profit in each of its last three fiscal years needs 75 for buy",
+    )  # fmt: skip
+
+
+def test_a_company_profitable_in_each_of_three_years_needs_65_for_buy(
+    loaded: Store, tmp_path: Path
+) -> None:
+    loaded.replace_facts("acme", settled_record())
+    with_notes(loaded, "strengthened")
+    with_industry(loaded, tmp_path)
+    with_peers(loaded, 12.0, 14.667, 16.0)  # the same score of 72
+
+    row = verdict(loaded)
+
+    assert (row["verdict"], row["buy_from"]) == ("buy", 65.0)
 
 
 def test_a_low_score_says_sell(loaded: Store, tmp_path: Path) -> None:
@@ -666,7 +894,7 @@ def test_a_holding_hears_its_verdict_as_what_to_do_with_it(
 
     assert verdict(loaded)["action"] == "consider selling"
     assert (signal["kind"], signal["held"]) == ("sell", True)
-    assert str(signal["title"]).startswith("Score 15 of 100: consider selling. ")
+    assert str(signal["title"]).startswith("Score 24 of 100: consider selling. ")
 
 
 def test_without_a_valuation_part_there_is_no_verdict(loaded: Store) -> None:
@@ -718,7 +946,8 @@ def test_the_score_tool_explains_one_company(loaded: Store, tmp_path: Path) -> N
 
     detail = score_of(loaded, "acme")
 
-    assert [p["part"] for p in cast("list[Row]", detail["parts"])] == ["thesis", "peers", "hype"]
+    parts_shown = [p["part"] for p in cast("list[Row]", detail["parts"])]
+    assert parts_shown == ["thesis", "peers", "strength", "hype"]
     assert [p["symbol"] for p in cast("list[Row]", detail["peers"])] == ["A", "B", "C"]
     assert cast("Row", detail["industry"])["basis"] == "peers"
 

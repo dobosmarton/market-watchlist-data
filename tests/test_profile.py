@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from .conftest import burning_year, make_company, us_fact
+from .conftest import LATEST_YEAR, burning_year, make_company, per_year
 
 if TYPE_CHECKING:
     from wl.models import Fact
@@ -13,21 +13,11 @@ if TYPE_CHECKING:
 
 LOSS, PROFIT = -1e8, 1e8
 CASH_OUT, CASH_IN = -5e7, 5e7
-LATEST_YEAR = 2024
 
 
 def profile(store: Store, slug: str = "acme") -> Row:
     (row,) = store.query("SELECT * FROM profile WHERE slug = ?", [slug])
     return row
-
-
-def per_year(tag: str, values: list[float]) -> list[Fact]:
-    """One fact a fiscal year of ACME's, oldest first, the last for its latest year."""
-    first = LATEST_YEAR - len(values) + 1
-    return [
-        us_fact(tag, value, start=date(year, 1, 1), end=date(year, 12, 31))
-        for year, value in enumerate(values, start=first)
-    ]
 
 
 def years(*profits: float, revenue: float = 2e9, line: str = "OperatingIncomeLoss") -> list[Fact]:
@@ -62,6 +52,21 @@ def test_a_profit_in_most_of_the_last_three_years_makes_it_established(
 ) -> None:
     loaded.replace_facts("acme", years(*profits))
     assert profile(loaded)["screen"] == screen
+
+
+def test_a_profit_in_each_of_the_last_three_years_makes_it_settled(listed: Store) -> None:
+    listed.replace_facts("acme", years(PROFIT, PROFIT, PROFIT))
+    assert profile(listed)["settled"] is True
+
+
+@pytest.mark.parametrize(
+    "profits", [(LOSS, PROFIT, PROFIT), (PROFIT, PROFIT)], ids=["a loss in one", "two years"]
+)
+def test_a_loss_or_a_record_shorter_than_three_years_is_not_settled(
+    listed: Store, profits: tuple[float, ...]
+) -> None:
+    listed.replace_facts("acme", years(*profits))
+    assert profile(listed)["settled"] is False
 
 
 @pytest.mark.parametrize(
