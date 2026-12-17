@@ -121,7 +121,7 @@ def test_logging_records_every_score_and_its_parts(loaded: Store) -> None:
     (part,) = loaded.query("SELECT weight, scale_version FROM score_part_log WHERE part = 'thesis'")
     assert written == 1  # ACME; euro-co has no research notes, so no score
     assert logged(loaded)[0]["as_of"] == date(2026, 10, 27)  # the scores' price date
-    assert (float(str(part["weight"])), part["scale_version"]) == (0.3, 3)
+    assert (float(str(part["weight"])), part["scale_version"]) == (0.3, 4)
 
 
 def test_logging_records_the_ruleset_of_each_score(loaded: Store) -> None:

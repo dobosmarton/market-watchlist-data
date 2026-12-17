@@ -19,7 +19,9 @@ MODEL (
 -- basis: 'peers' when the peer comparison is used; 'broad' when the aggregated industry
 -- average (Damodaran, NYU Stern) stands in, compared with the company's own reported
 -- multiple; NULL when neither is possible. relative_pct: how far the company sits above (+)
--- or below (-) the benchmark in use.
+-- or below (-) the benchmark in use. average_relative_pct: how far it sits from the
+-- aggregated average, on whichever basis; the peers part takes a peer reading only as far
+-- as this one agrees with it.
 WITH limits AS (
     SELECT
         3 AS min_peers,        -- as in peer_multiples
@@ -143,5 +145,6 @@ SELECT
     ttm, reported, ttm_gap_pct, trusted,
     peers_used, peer_median, peer_low, peer_high,
     benchmark_industry, benchmark_region, benchmark, benchmark_as_of, benchmark_firms, basis,
-    (value / compared_with - 1) * 100 AS relative_pct
+    (value / compared_with - 1) * 100 AS relative_pct,
+    CASE WHEN benchmark > 0 THEN (value / benchmark - 1) * 100 END AS average_relative_pct
 FROM compared

@@ -330,6 +330,50 @@ def test_without_trusted_peers_the_broad_average_stands_in_at_half_strength(
     )
 
 
+def with_peers_and_average(store: Store, tmp_path: Path, average: float) -> None:
+    """ACME at 18.3x, 25% below its peers' median of 24.4x, and the Machinery average given."""
+    with_notes(store)
+    with_industry(store, tmp_path, benchmark={"industry": "Machinery", "region": "Europe"})
+    with_peers(store, 20.0, 24.444, 30.0)
+    with_benchmark(store, average)
+
+
+AGREEMENT_IDS = ["the average agrees less", "it disagrees", "it agrees more"]
+
+
+@pytest.mark.parametrize(
+    ("average", "score"),
+    [(20.0, -math.log(REPORTED / 20) / math.log(1.25)), (15.0, 0.0), (40.0, QUARTER_BELOW)],
+    ids=AGREEMENT_IDS,
+)
+def test_a_peer_reading_counts_only_as_far_as_the_aggregated_average_agrees(
+    loaded: Store, tmp_path: Path, average: float, score: float
+) -> None:
+    with_peers_and_average(loaded, tmp_path, average)
+
+    assert parts(loaded)["peers"] == pytest.approx(score, abs=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("average", "ending"),
+    [
+        (20.0, "puts it 8% below, so it counts only that far."),
+        (15.0, "puts it 22% above, so the two disagree and it counts for nothing."),
+        (40.0, "puts it 54% below."),
+    ],
+    ids=AGREEMENT_IDS,
+)
+def test_the_peers_part_says_how_far_the_aggregated_average_agrees(
+    loaded: Store, tmp_path: Path, average: float, ending: str
+) -> None:
+    with_peers_and_average(loaded, tmp_path, average)
+
+    assert reasons(loaded)["peers"].endswith(
+        f"(24.4, on trailing twelve-month figures); the Europe average for Machinery "
+        f"({average:.1f}, 210 firms) {ending}"
+    )
+
+
 def test_peers_with_reported_figures_are_compared_with_the_companys_report(
     loaded: Store, tmp_path: Path
 ) -> None:

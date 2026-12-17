@@ -299,7 +299,10 @@ What feeds it:
   trailing multiple is within 25% of its own report (`peer_valuation.trusted`). With too few
   usable peers the aggregated industry average stands in at half strength. The part counts
   on a log scale, a point for each 1.25 times: 0.8 times the median is +1 and 1.25 times
-  -1, so half the median counts as far for as double the median against.
+  -1, so half the median counts as far for as double the median against. Where the
+  industry has an aggregated average, a peer reading counts only as far as the average
+  agrees: nothing when the two point opposite ways, else the weaker of the two, so one peer
+  more or less cannot flip a verdict on a thin median.
 - **Aggregated industry averages**: `wl refresh benchmarks` downloads the regional
   industry tables of Aswath Damodaran (NYU Stern), shown beside the peer median. They are
   updated each January. Credit: Aswath Damodaran, Stern School of Business, New York

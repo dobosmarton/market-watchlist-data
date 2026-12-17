@@ -12,7 +12,10 @@ MODEL (
 --               min_history_months); a cyclical industry uses the cycle-adjusted multiple
 --   peers       the same multiple against its industry's peer median, or the aggregated
 --               industry average at half strength when too few peers have figures, on a log
---               scale: half the median counts as far for as double the median against
+--               scale: half the median counts as far for as double the median against.
+--               Where the industry has an aggregated average, the peer reading counts only
+--               as far as the average agrees: nothing when the two point opposite ways, else
+--               the weaker of the two, so one peer more or less cannot flip a thin median
 --   quality     how good the business is, from its own figures (marts.measured_parts)
 --   strength    how safe its balance sheet is, from its own figures (marts.measured_parts)
 --   progress    how far it moved toward paying its own way over its latest fiscal year
@@ -46,8 +49,9 @@ WITH limits AS (
         -- raise it when what a part's points mean changes (a step, a cap, a mapping), so the
         -- track record can tell logged scores on different scales apart. 2: peers on a log
         -- scale, history and peers capped at 0 while quality is negative. 3: a pre-revenue
-        -- company's checks leave its thesis part for its progress part
-        3 AS scale_version
+        -- company's checks leave its thesis part for its progress part. 4: the peers part
+        -- counts only as far as the aggregated industry average agrees
+        4 AS scale_version
 ),
 
 -- the scales: how many points each reading is worth
@@ -174,15 +178,48 @@ history AS (
 ),
 
 -- ---------------------------------------------------------------- peers
+-- the points against what the company is compared with (the peer median, or the aggregated
+-- average at half strength), and, beside a peer median, against the aggregated average; a
+-- multiple at or below zero has no logarithm and scores as the cheapest there is
+peer_readings AS (
+    SELECT
+        v.*,
+        CASE WHEN v.value > 0 THEN greatest(-l.score_cap, least(l.score_cap,
+            -ln(1 + v.relative_pct / 100) / ln(l.peers_step_ratio)
+            * CASE v.basis WHEN 'broad' THEN l.broad_strength ELSE 1.0 END
+        )) END AS compared_points,
+        -- least and greatest skip a NULL, so an industry without an average is ruled out here
+        CASE WHEN v.value > 0 AND v.basis = 'peers' AND v.average_relative_pct IS NOT NULL
+            THEN greatest(-l.score_cap, least(l.score_cap,
+                -ln(1 + v.average_relative_pct / 100) / ln(l.peers_step_ratio)
+            ))
+        END AS average_points
+    FROM marts.peer_valuation AS v
+    CROSS JOIN limits AS l
+    WHERE v.basis IS NOT NULL AND isfinite(v.relative_pct)
+),
+
+-- how the aggregated average bears on the reading, decided once for the score and its reason
+peer_agreement AS (
+    SELECT
+        *,
+        CASE
+            WHEN average_points IS NULL THEN 'no_average'
+            WHEN compared_points * average_points < 0 THEN 'opposite'
+            WHEN abs(average_points) < abs(compared_points) THEN 'weaker'
+            ELSE 'as_strong'
+        END AS agreement
+    FROM peer_readings
+),
+
 peers AS (
     SELECT
         v.slug, 'peers' AS part, v.metric,
         CASE
             WHEN v.value <= 0 THEN l.score_cap  -- its enterprise value is below its net cash
-            ELSE greatest(-l.score_cap, least(l.score_cap,
-                -ln(1 + v.relative_pct / 100) / ln(l.peers_step_ratio)
-                * CASE v.basis WHEN 'broad' THEN l.broad_strength ELSE 1.0 END
-            ))
+            WHEN v.agreement = 'opposite' THEN 0.0
+            WHEN v.agreement = 'weaker' THEN sign(v.compared_points) * abs(v.average_points)
+            ELSE v.compared_points
         END AS score,
         CASE
             WHEN v.metric = 'price_cash' AND v.value < 1
@@ -208,11 +245,22 @@ peers AS (
                     ELSE '; too few peers with figures'
                 END
         END
+        || CASE
+            WHEN v.agreement = 'no_average' THEN ''
+            ELSE printf('; the %s average for %s (%.1f, %d firms) puts it %.0f%% %s',
+                v.benchmark_region, v.benchmark_industry, v.benchmark, v.benchmark_firms,
+                abs(v.average_relative_pct),
+                CASE WHEN v.average_relative_pct < 0 THEN 'below' ELSE 'above' END)
+                || CASE v.agreement
+                    WHEN 'opposite' THEN ', so the two disagree and it counts for nothing'
+                    WHEN 'weaker' THEN ', so it counts only that far'
+                    ELSE ''
+                END
+        END
         || '.' AS reason
-    FROM marts.peer_valuation AS v
+    FROM peer_agreement AS v
     JOIN labels AS n USING (metric)
     CROSS JOIN limits AS l
-    WHERE v.basis IS NOT NULL AND isfinite(v.relative_pct)
 ),
 
 -- ---------------------------------------------------------------- the industry readings
