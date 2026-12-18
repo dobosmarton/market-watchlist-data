@@ -120,6 +120,29 @@ class Review(_Record):
     period: str | None  # the reporting period reviewed, if any ("Q3 2026")
     note: str
     source_url: str | None
+    grounds_event: str | None  # the named event a review that moved the view rests on
+
+
+class ReviewGround(_Record):
+    """A check a review that moved the view cites as its grounds."""
+
+    slug: str
+    date: date  # the review's
+    check_id: str
+
+
+type Verdict = Literal["buy", "hold", "sell"]
+type ChallengeOutcome = Literal["stands", "fragile", "artefact"]
+
+
+class Challenge(_Record):
+    """A bear-case review of a verdict that crossed a line: the case against the move."""
+
+    slug: str
+    date: date  # the day of the review
+    verdict: Verdict  # the verdict challenged
+    outcome: ChallengeOutcome  # fragile: it rests on one part or peer; artefact: no change
+    note: str
 
 
 class Check(_Record):
@@ -127,6 +150,7 @@ class Check(_Record):
 
     slug: str
     id: str  # unique per company
+    added: date  # the day the check was written
     question: str
     due: date | None
     status: CheckStatus
@@ -140,7 +164,9 @@ class ResearchNote(_Record):
     slug: str
     thesis: str
     reviews: tuple[Review, ...]
+    grounds: tuple[ReviewGround, ...]  # the checks each review that moved the view cites
     checks: tuple[Check, ...]
+    challenges: tuple[Challenge, ...]  # bear-case reviews of verdicts that moved
     events: tuple[CalendarEvent, ...]
 
 
@@ -255,6 +281,14 @@ class IndustryEvidence(_Record):
     source_url: str
 
 
+class IndustrySeries(_Record):
+    """A market series an industry moves with: a commodity's or a freight rate's price."""
+
+    industry: str
+    symbol: str  # its Yahoo symbol
+    name: str  # what it measures; a fund standing in for a price says so ("proxy")
+
+
 class IndustryFile(_Record):
     """An industry file: the industry, its watchlist members, its peers and the evidence."""
 
@@ -262,6 +296,7 @@ class IndustryFile(_Record):
     members: tuple[IndustryMember, ...]
     peers: tuple[Peer, ...]
     evidence: tuple[IndustryEvidence, ...]
+    series: tuple[IndustrySeries, ...] = ()
 
 
 class ListingFigures(_Record):
@@ -305,6 +340,64 @@ class StatementFigure(_Record):
     period_end: date
     value: float
     ccy: str
+    source: str
+
+
+type EstimateMeasure = Literal["eps", "revenue"]
+# Yahoo's labels: this quarter, next quarter, this fiscal year, next fiscal year
+type EstimatePeriod = Literal["0q", "+1q", "0y", "+1y"]
+
+
+class Estimate(_Record):
+    """Analysts' consensus for one measure and period, as a source gave it on one day.
+
+    Kept per fetch day, so a revision is our own difference between two days' snapshots.
+    Never reaches the decision score.
+    """
+
+    slug: str
+    as_of: date  # the day it was fetched
+    measure: EstimateMeasure
+    period: EstimatePeriod
+    avg: float
+    low: float | None
+    high: float | None
+    analysts: int | None
+    year_ago: float | None  # the period a year before; for +1y, that day's 0y estimate
+    ccy: str | None  # as the source names it
+    source: str
+
+
+class Surprise(_Record):
+    """A reported quarter's earnings per share against the consensus before it."""
+
+    slug: str
+    period_end: date
+    eps_actual: float
+    eps_estimate: float | None
+    surprise_pct: float | None  # how far the actual was above (+) or below the estimate, in %
+    source: str
+
+
+class Consensus(_Record):
+    """What one fetch gives for a company: the day's estimates and the quarters' surprises."""
+
+    slug: str
+    estimates: tuple[Estimate, ...]
+    surprises: tuple[Surprise, ...]
+
+
+class ShortInterest(_Record):
+    """The shares of a listing sold short on one settlement date, as the exchange reported them.
+
+    Never reaches the decision score.
+    """
+
+    slug: str
+    settlement: date
+    shares_short: float
+    pct_float: float | None  # % of the float; none where only the shares are known
+    days_to_cover: float | None  # shares short over the average daily volume
     source: str
 
 
@@ -365,3 +458,29 @@ class DateRange:
     def last_days(cls, days: int) -> DateRange:
         today = datetime.now(UTC).date()
         return cls(today - timedelta(days=days), today)
+
+
+class Trial(_Record):
+    """One version of a clinical trial's record, as the registry (ClinicalTrials.gov) posted it."""
+
+    slug: str
+    nct_id: str  # the registry's id: NCT and eight digits
+    title: str
+    phase: str | None  # "Phase 2", "Phase 1/2", "Early phase 1"; none for a study without phases
+    status: str  # the registry's overall status: RECRUITING, ACTIVE_NOT_RECRUITING, COMPLETED ...
+    primary_completion: date | None  # when the data for the primary outcome is in
+    primary_completion_actual: bool  # false: the sponsor's estimate
+    completion: date | None
+    results_posted: date | None  # the day results were first posted, if they were
+    last_update: date  # the day the registry posted this version
+    source: str
+
+
+class SeriesClose(_Record):
+    """A daily close of a sector series: a commodity future, or a fund standing in for a price."""
+
+    symbol: str  # its Yahoo symbol
+    date: date
+    close: float
+    ccy: str
+    source: str

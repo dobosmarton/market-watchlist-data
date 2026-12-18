@@ -31,6 +31,38 @@
     ccy: VARCHAR
     source: VARCHAR
     fetched_at: TIMESTAMP
+- name: main.raw_estimates
+  columns:
+    slug: VARCHAR
+    as_of: DATE
+    measure: VARCHAR
+    period: VARCHAR
+    avg: DOUBLE
+    low: DOUBLE
+    high: DOUBLE
+    analysts: INTEGER
+    year_ago: DOUBLE
+    ccy: VARCHAR
+    source: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.raw_surprises
+  columns:
+    slug: VARCHAR
+    period_end: DATE
+    eps_actual: DOUBLE
+    eps_estimate: DOUBLE
+    surprise_pct: DOUBLE
+    source: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.raw_short_interest
+  columns:
+    slug: VARCHAR
+    settlement: DATE
+    shares_short: DOUBLE
+    pct_float: DOUBLE
+    days_to_cover: DOUBLE
+    source: VARCHAR
+    fetched_at: TIMESTAMP
 - name: main.raw_facts
   columns:
     slug: VARCHAR
@@ -106,6 +138,7 @@
     note: VARCHAR
     source_url: VARCHAR
     fetched_at: TIMESTAMP
+    grounds_event: VARCHAR
 - name: main.raw_checks
   columns:
     slug: VARCHAR
@@ -115,6 +148,21 @@
     status: VARCHAR
     result: VARCHAR
     judged: DATE
+    fetched_at: TIMESTAMP
+    added: DATE
+- name: main.raw_review_grounds
+  columns:
+    slug: VARCHAR
+    date: DATE
+    check_id: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.raw_challenges
+  columns:
+    slug: VARCHAR
+    date: DATE
+    verdict: VARCHAR
+    outcome: VARCHAR
+    note: VARCHAR
     fetched_at: TIMESTAMP
 - name: main.raw_prices_monthly
   columns:
@@ -277,3 +325,31 @@
     metric: VARCHAR
     scale_version: INTEGER
     logged_at: TIMESTAMP
+- name: main.raw_trials
+  columns:
+    slug: VARCHAR
+    nct_id: VARCHAR
+    title: VARCHAR
+    phase: VARCHAR
+    status: VARCHAR
+    primary_completion: DATE
+    primary_completion_actual: BOOLEAN
+    completion: DATE
+    results_posted: DATE
+    last_update: DATE
+    source: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.raw_industry_series
+  columns:
+    industry: VARCHAR
+    symbol: VARCHAR
+    name: VARCHAR
+    fetched_at: TIMESTAMP
+- name: main.raw_series_closes
+  columns:
+    symbol: VARCHAR
+    date: DATE
+    close: DOUBLE
+    ccy: VARCHAR
+    source: VARCHAR
+    fetched_at: TIMESTAMP

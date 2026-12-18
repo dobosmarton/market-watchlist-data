@@ -29,8 +29,15 @@ WITH limits AS (
         250000.0 AS insider_sale_limit, -- EUR one person sold in the open market in a month
         90 AS cluster_days,             -- open-market buys each within this many days of the
         2 AS cluster_insiders,          -- one before, by at least this many people
+        5.0 AS surprise_limit,          -- % a quarter's EPS came in above or below the estimate
+        5.0 AS revision_limit,          -- % this fiscal year's consensus moved in a month
+        3 AS revision_analysts,         -- with at least this many analysts behind it
+        10.0 AS short_float_limit,      -- % of the float sold short
+        25.0 AS short_jump_limit,       -- % more shares sold short than at the settlement
+        5.0 AS short_jump_float_limit,  -- before, once at least this % of the float
         -15.0 AS holding_down_limit,    -- % a holding at least this far below its cost
-        30.0 AS holding_up_limit        -- % a holding at least this far above its cost
+        30.0 AS holding_up_limit,       -- % a holding at least this far above its cost
+        30 AS trial_moved_days          -- days a trial's primary completion moved, either way
 ),
 -- Revenue and margin thresholds by the kind of company: an established company's 15% growth
 -- would be a slowdown for an emerging one, whose margins also swing more on a smaller base;
@@ -182,6 +189,16 @@ review_due AS (
     FROM marts.research AS r
     JOIN reported AS rep USING (slug)
     WHERE r.last_review IS NULL OR r.last_review < rep.date
+),
+-- each company's latest verdict crossing, with the latest bear-case review on or after it
+answered AS (
+    SELECT
+        v.*, c.date AS challenged, c.verdict AS challenged_verdict, c.outcome, c.note
+    FROM marts.verdict_changes AS v
+    LEFT JOIN main.raw_challenges AS c ON c.slug = v.slug AND c.date >= v.as_of
+    QUALIFY row_number() OVER (
+        PARTITION BY v.slug ORDER BY v.as_of DESC, c.date DESC NULLS LAST
+    ) = 1
 ),
 -- the shares we held of a company on a given day: the last trade up to that day
 held_on AS (
@@ -479,6 +496,74 @@ found AS (
     FROM clusters CROSS JOIN limits
     WHERE insiders >= cluster_insiders
 
+    -- Analysts' estimates and short interest, both from Yahoo and neither in the score. A
+    -- quarter's earnings per share against the consensus before it, dated by its results day
+    -- (marts.surprises; the quarter's end where the calendar has none); this fiscal year's
+    -- consensus revised over the last month, standing (marts.estimates); a large share of
+    -- the float sold short, standing, and a jump in it, dated by the settlement
+    -- (marts.short_interest; US listings only)
+    UNION ALL
+    SELECT
+        slug, coalesce(results_date, period_end), 'estimates',
+        CASE WHEN surprise_pct > 0 THEN 'results_beat' ELSE 'results_miss' END,
+        printf(
+            'Earnings per share of %.2f in the quarter to %s, %.1f%% %s the estimate of %.2f',
+            eps_actual, strftime(period_end, '%-d %b %Y'), abs(surprise_pct),
+            CASE WHEN surprise_pct > 0 THEN 'above' ELSE 'below' END, eps_estimate
+        ),
+        surprise_pct, FALSE, source, NULL
+    FROM marts.surprises CROSS JOIN limits
+    WHERE abs(surprise_pct) >= surprise_limit AND eps_estimate IS NOT NULL
+
+    UNION ALL
+    SELECT
+        slug, as_of, 'estimates',
+        CASE WHEN revision_pct < 0 THEN 'estimates_cut' ELSE 'estimates_raised' END,
+        printf(
+            '%s estimate for this fiscal year %s %.1f%% since %s, to %s%s (%d analysts)',
+            CASE WHEN measure = 'eps' THEN 'EPS' ELSE 'Revenue' END,
+            CASE WHEN revision_pct < 0 THEN 'cut' ELSE 'raised' END, abs(revision_pct),
+            strftime(revision_since, '%-d %b %Y'),
+            CASE
+                WHEN measure = 'eps' THEN printf('%.2f', avg)
+                WHEN abs(avg) >= 1e9 THEN printf('%.2fbn', avg / 1e9)
+                ELSE printf('%.1fm', avg / 1e6)
+            END,
+            CASE WHEN ccy IS NOT NULL THEN ' ' || ccy ELSE '' END, analysts
+        ),
+        revision_pct, TRUE, source, NULL
+    FROM marts.estimates CROSS JOIN limits
+    WHERE period = '0y' AND abs(revision_pct) >= revision_limit
+        AND analysts >= revision_analysts
+
+    UNION ALL
+    SELECT
+        slug, settlement, 'price', 'short_interest_high',
+        printf(
+            '%.1f%% of the float sold short on %s%s', pct_float,
+            strftime(settlement, '%-d %b %Y'),
+            CASE
+                WHEN days_to_cover IS NOT NULL
+                    THEN printf(', %.1f days to cover', days_to_cover)
+                ELSE ''
+            END
+        ),
+        pct_float, TRUE, source, NULL
+    FROM marts.short_interest CROSS JOIN limits
+    WHERE pct_float >= short_float_limit
+
+    UNION ALL
+    SELECT
+        slug, settlement, 'price', 'short_interest_jump',
+        printf(
+            'Shares sold short %+.0f%% between %s and %s, to %.1f%% of the float', change_pct,
+            strftime(prior_settlement, '%-d %b %Y'), strftime(settlement, '%-d %b %Y'),
+            pct_float
+        ),
+        change_pct, FALSE, source, NULL
+    FROM marts.short_interest CROSS JOIN limits
+    WHERE change_pct >= short_jump_limit AND pct_float >= short_jump_float_limit
+
     UNION ALL
     SELECT
         slug, date,
@@ -492,6 +577,58 @@ found AS (
     UNION ALL
     SELECT slug, date, 'calendar', kind, title, NULL, FALSE, source, url
     FROM marts.calendar
+
+    -- Clinical trials (marts.trials, ClinicalTrials.gov): each version of a trial against the
+    -- one before, dated by the newer one's posting, so a trial's first stored version gives
+    -- none: its status changed, its primary completion moved by more than trial_moved_days
+    -- (value: the days, later positive), or its first results were posted
+    UNION ALL
+    SELECT
+        slug, last_update, 'trial', 'trial_status',
+        printf(
+            'Trial %s: %s, was %s (%s)', nct_id, lower(replace(status, '_', ' ')),
+            lower(replace(prior_status, '_', ' ')), title
+        ),
+        NULL, FALSE, source, url
+    FROM marts.trials
+    WHERE status <> prior_status
+
+    UNION ALL
+    SELECT
+        t.slug, t.last_update, 'trial', 'trial_date_moved',
+        printf(
+            'Trial %s: primary completion moved from %s to %s (%s)', t.nct_id,
+            strftime(t.prior_primary_completion, '%-d %b %Y'),
+            strftime(t.primary_completion, '%-d %b %Y'), t.title
+        ),
+        date_diff('day', t.prior_primary_completion, t.primary_completion), FALSE, t.source, t.url
+    FROM marts.trials AS t
+    CROSS JOIN limits AS l
+    WHERE abs(date_diff('day', t.prior_primary_completion, t.primary_completion))
+        > l.trial_moved_days
+
+    UNION ALL
+    SELECT
+        slug, last_update, 'trial', 'trial_results_posted',
+        printf(
+            'Trial %s: results posted on %s (%s)', nct_id, strftime(results_posted, '%-d %b %Y'),
+            title
+        ),
+        NULL, FALSE, source, url
+    FROM marts.trials
+    WHERE prior_update IS NOT NULL AND prior_results_posted IS NULL AND results_posted IS NOT NULL
+
+    -- the sector series an industry file names (marts.series_moves): a month's move at least
+    -- move_1m_limit either way, a standing row for each company in the industry
+    UNION ALL
+    SELECT
+        m.slug, s.date, 'industry', 'series_move',
+        printf('%s %+.1f%% in a month (%s)', s.name, s.change_1m_pct, s.symbol),
+        s.change_1m_pct, TRUE, s.source, NULL
+    FROM marts.series_moves AS s
+    JOIN main.raw_industry_members AS m USING (industry)
+    CROSS JOIN limits AS l
+    WHERE abs(s.change_1m_pct) >= l.move_1m_limit
 
     UNION ALL
     SELECT
@@ -581,6 +718,32 @@ found AS (
         score, TRUE, 'score', NULL
     FROM marts.scores
     WHERE verdict IN ('buy', 'sell') OR action = 'research first'
+
+    -- a verdict that crossed a line wants a bear-case review: the company's latest crossing
+    -- (marts.verdict_changes) stands as challenge_due until a challenge in its research file
+    -- is dated on or after it, then as verdict_fragile while the latest such challenge found
+    -- the verdict fragile or an artefact. A challenge never changes the score.
+    UNION ALL
+    SELECT
+        slug, as_of, 'score', 'challenge_due',
+        printf('Verdict moved from %s to %s on %s', before_verdict, verdict,
+            strftime(as_of, '%-d %b %Y'))
+        || CASE WHEN moved_part IS NULL THEN ''
+            ELSE printf(' (%s %+.1f points)', replace(moved_part, '_', ' '), moved_points) END
+        || '; no bear-case review since',
+        moved_points, TRUE, 'score', NULL
+    FROM answered
+    WHERE challenged IS NULL
+
+    UNION ALL
+    SELECT
+        slug, as_of, 'score', 'verdict_fragile',
+        printf('The bear-case review of %s found the %s %s: %s',
+            strftime(challenged, '%-d %b %Y'), challenged_verdict,
+            CASE outcome WHEN 'artefact' THEN 'an artefact' ELSE outcome END, note),
+        moved_points, TRUE, 'score', NULL
+    FROM answered
+    WHERE outcome IN ('fragile', 'artefact')
 )
 SELECT
     s.slug,

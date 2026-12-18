@@ -5,7 +5,7 @@ MODEL (
 
 -- The decision score's rulesets: the parts each one weighs, and how much. A ruleset's weights
 -- add up to 1; a part it does not list is not scored for its companies. A company's ruleset
--- is its strategy (marts.profile; see ruleset_of in marts.score_parts):
+-- is its strategy (marts.profile; see marts.ruleset_of):
 --   established   cheap on its own history and against its peers, and how good and how safe
 --                 the business is
 --   emerging      revenue but no lasting profit, a small bet: the progress its figures show,

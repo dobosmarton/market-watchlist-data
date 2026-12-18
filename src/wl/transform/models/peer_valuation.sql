@@ -39,6 +39,7 @@ industry_basis AS (
     SELECT DISTINCT industry, peer_data FROM marts.peer_multiples
 ),
 
+-- over the peers in the comparison (marts.peers_compared, which peer_sensitivity reads too)
 peer_stats AS (
     SELECT
         industry,
@@ -46,8 +47,7 @@ peer_stats AS (
         median(value) AS peer_median,
         quantile_cont(value, 0.25) AS peer_low,
         quantile_cont(value, 0.75) AS peer_high
-    FROM marts.peer_multiples
-    WHERE value IS NOT NULL
+    FROM marts.peers_compared
     GROUP BY industry
 ),
 

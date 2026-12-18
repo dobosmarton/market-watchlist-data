@@ -47,6 +47,10 @@ peers:
   - name: Cog Oyj
     yahoo: COG.HE
     exclude: Takeover pending; its price follows the offer, not its business
+series:                        # optional: market series the industry moves with, by Yahoo
+  - symbol: HG=F               # symbol; `wl refresh series` fetches their daily closes and
+    name: Copper               # signals flag a month's move of 15% or more. A fund
+                               # standing in for a price says so in its name: "(proxy)"
 
 # The structural trend over five to ten years: demand, supply, regulation, technology.
 long_term:

@@ -1,0 +1,36 @@
+{
+  "studies": [
+    {
+      "protocolSection": {
+        "identificationModule": {
+          "nctId": "NCT09000004",
+          "briefTitle": "Long-Term Follow-up of Participants Given AC-101"
+        },
+        "statusModule": {
+          "overallStatus": "WITHDRAWN",
+          "primaryCompletionDateStruct": {"date": "2030-08-10", "type": "ESTIMATED"},
+          "completionDateStruct": {"date": "2031-08-05"},
+          "lastUpdatePostDateStruct": {"date": "2024-10-22"}
+        },
+        "sponsorCollaboratorsModule": {"leadSponsor": {"name": "ACME BIOSCIENCES, INC."}},
+        "designModule": {}
+      }
+    },
+    {
+      "protocolSection": {
+        "identificationModule": {
+          "nctId": "NCT09000005",
+          "briefTitle": "A Phase 3 Study of AC-101 Against Standard Care in Widget Syndrome"
+        },
+        "statusModule": {
+          "overallStatus": "ACTIVE_NOT_RECRUITING",
+          "primaryCompletionDateStruct": {"date": "2030-06-30", "type": "ESTIMATED"},
+          "completionDateStruct": {"date": "2031-12"},
+          "lastUpdatePostDateStruct": {"date": "2026-12-01"}
+        },
+        "sponsorCollaboratorsModule": {"leadSponsor": {"name": "Acme Biosciences, Inc."}},
+        "designModule": {"phases": ["PHASE3"]}
+      }
+    }
+  ]
+}

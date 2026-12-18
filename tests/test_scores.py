@@ -210,8 +210,8 @@ def test_the_thesis_part_says_why(loaded: Store) -> None:
     with_notes(loaded)
 
     assert reasons(loaded)["thesis"] == (
-        "Our view is weakened since 7 Nov 2026; of the checks judged, 1 passed, 0 partly and "
-        "0 failed."
+        "Our view is weakened since 7 Nov 2026, on an event: Order guide cut; of the checks "
+        "judged, 1 passed, 0 partly and 0 failed."
     )
 
 
@@ -370,8 +370,21 @@ def test_the_peers_part_says_how_far_the_aggregated_average_agrees(
 
     assert reasons(loaded)["peers"].endswith(
         f"(24.4, on trailing twelve-month figures); the Europe average for Machinery "
-        f"({average:.1f}, 210 firms) {ending}"
+        f"({average:.1f}, 210 firms, January 2026) {ending}"
     )
+
+
+def test_the_broad_average_standing_in_says_which_months_file_it_is(
+    loaded: Store, tmp_path: Path
+) -> None:
+    with_notes(loaded)
+    with_industry(loaded, tmp_path, benchmark={"industry": "Machinery", "region": "Europe"})
+    with_peers(loaded, 20.0, 24.444, 30.0, company=9.0)  # the peers wait, the average stands in
+    with_benchmark(loaded, 15.0)
+
+    reason = reasons(loaded)["peers"]
+
+    assert "the Europe average for Machinery (15.0, 210 firms, January 2026); " in reason
 
 
 def test_peers_with_reported_figures_are_compared_with_the_companys_report(
@@ -894,7 +907,7 @@ def test_a_pre_revenue_companys_checks_leave_its_thesis_part(loaded: Store) -> N
     loaded.replace_facts("acme", burning_year())
 
     assert (parts(loaded)["thesis"], reasons(loaded)["thesis"]) == (
-        1.5, "Our view is strengthened since 7 Nov 2026.",
+        1.5, "Our view is strengthened since 7 Nov 2026, on an event: Order guide cut.",
     )  # fmt: skip
 
 

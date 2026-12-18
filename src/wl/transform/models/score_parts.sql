@@ -93,14 +93,10 @@ industry AS (
 banks AS (SELECT slug FROM marts.profile WHERE bank),
 
 -- ---------------------------------------------------------------- the ruleset
--- which ruleset scores a company (weights in marts.score_weights): its strategy, as
--- marts.profile screens it from its figures or the owner sets it, and established for a
--- company with no fiscal year on file yet. Where its progress is the record of its checks
--- (marts.rulesets), they leave its thesis part.
+-- which ruleset scores a company (marts.ruleset_of, which the composite backtest reads too).
+-- Where its progress is the record of its checks (marts.rulesets), they leave its thesis part.
 ruleset_of AS (
-    SELECT p.slug, r.ruleset, r.progress_from_checks
-    FROM marts.profile AS p
-    JOIN marts.rulesets AS r ON r.ruleset = coalesce(p.strategy, 'established')
+    SELECT slug, ruleset, progress_from_checks FROM marts.ruleset_of
 ),
 
 -- ---------------------------------------------------------------- thesis
@@ -119,6 +115,7 @@ checked AS (
     )
 ),
 
+-- the reason names the grounds the view rests on (marts.research's view_grounds)
 thesis AS (
     SELECT
         r.slug, 'thesis' AS part, NULL AS metric,
@@ -131,6 +128,7 @@ thesis AS (
             WHEN 'open' THEN 'No research round has moved our view yet'
             ELSE printf('Our view is %s since %s', r.view, strftime(r.view_since, '%-d %b %Y'))
         END
+        || CASE WHEN r.view_grounds IS NULL THEN '' ELSE ', on ' || r.view_grounds END
         || CASE
             WHEN o.progress_from_checks THEN ''
             WHEN k.judged > 0 THEN printf('; of the checks judged, %d passed, %d partly and '
@@ -236,8 +234,9 @@ peers AS (
                 v.industry_name, v.peer_median,
                 CASE v.peer_data WHEN 'reported' THEN 'from their annual reports'
                     ELSE 'on trailing twelve-month figures' END)
-            ELSE printf('the %s average for %s (%.1f, %d firms)', v.benchmark_region,
-                v.benchmark_industry, v.benchmark, v.benchmark_firms)
+            ELSE printf('the %s average for %s (%.1f, %d firms, %s)', v.benchmark_region,
+                v.benchmark_industry, v.benchmark, v.benchmark_firms,
+                strftime(v.benchmark_as_of, '%B %Y'))
                 || CASE
                     WHEN NOT v.trusted THEN printf('; its peers wait for figures from their '
                         || 'reports, since its multiple on trailing figures is %.0f%% off its '
@@ -247,9 +246,9 @@ peers AS (
         END
         || CASE
             WHEN v.agreement = 'no_average' THEN ''
-            ELSE printf('; the %s average for %s (%.1f, %d firms) puts it %.0f%% %s',
+            ELSE printf('; the %s average for %s (%.1f, %d firms, %s) puts it %.0f%% %s',
                 v.benchmark_region, v.benchmark_industry, v.benchmark, v.benchmark_firms,
-                abs(v.average_relative_pct),
+                strftime(v.benchmark_as_of, '%B %Y'), abs(v.average_relative_pct),
                 CASE WHEN v.average_relative_pct < 0 THEN 'below' ELSE 'above' END)
                 || CASE v.agreement
                     WHEN 'opposite' THEN ', so the two disagree and it counts for nothing'

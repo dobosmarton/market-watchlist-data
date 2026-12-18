@@ -117,6 +117,16 @@ left it unchanged, and `open` until a review moves it. A results date in the fil
 Yahoo's estimate of it. Claude reads the notes through `research` and `thesis`, and `signals`
 flags a company that has reported since its last review.
 
+A review moves the view only on the grounds it names: checks judged since the review before,
+each written (`added`) before it was judged, a named event with the review's source, or both.
+A file whose review moves the view without them does not load, and the `thesis` tool and the
+score's thesis reason say what the view rests on.
+
+A bear-case review of a verdict that moved goes under `challenges:`, oldest first and at most
+one a day: its `date`, the `verdict` challenged, the `outcome` (`stands`; `fragile` when the
+verdict rests on one part or one peer; `artefact` when the company's own inputs would not
+have crossed the line, and what it is compared with or a rule of the score did) and a `note`. See [A verdict that moves](#a-verdict-that-moves).
+
 ### Positions
 
 What you own is worked out from your trades. List every buy and sell in `trades.yaml`
@@ -305,10 +315,58 @@ What feeds it:
   more or less cannot flip a verdict on a thin median.
 - **Aggregated industry averages**: `wl refresh benchmarks` downloads the regional
   industry tables of Aswath Damodaran (NYU Stern), shown beside the peer median. They are
-  updated each January. Credit: Aswath Damodaran, Stern School of Business, New York
-  University (pages.stern.nyu.edu/~adamodar).
+  updated each January, and the peers part's reason names the month of the averages it
+  cites. Credit: Aswath Damodaran, Stern School of Business, New York University
+  (pages.stern.nyu.edu/~adamodar).
 
 It is a screen on your research and filed figures, not a finished valuation.
+
+#### A verdict that moves
+
+When a company's verdict crosses a line (hold to buy, sell to hold and so on),
+`marts.verdict_changes` says so, read from the score log: one row per company and logged day
+whose verdict differs from the day logged before, with the part that moved the score most and
+by how many points. Two marts show how much the new verdict rests on.
+`marts.score_fragility` gives, for each logged day, each part's points and the score had that
+part scored zero, and marks (`crosses`) a part without which the score would fall on the other
+side of the buy or sell line. `marts.peer_sensitivity` gives, for a company compared on its
+peers, the lowest and highest peer median with any one peer left out (`marts.peers_compared`
+holds the peers the median is taken over), and the company's multiple against each. The
+`score` tool shows both, the first for the score as last logged.
+
+The latest crossing stands as a `challenge_due` signal until a bear-case review, a review
+whose only job is to argue against the move, is on file under `challenges:` in the company's
+research file, dated on or after it. While the latest such review found the verdict fragile
+or an artefact, `verdict_fragile` keeps it in view. A challenge never changes a score: an
+artefact is fixed at its cause, the data or the rule.
+
+### Trials and sector series
+
+Two more sources feed `signals` and the research round, never the decision score.
+
+- **Clinical trials** (`wl refresh trials`): give a company `trials_sponsor` in its watchlist
+  entry, its name exactly as ClinicalTrials.gov gives the lead sponsor (search the registry
+  by sponsor and copy it from a study). The job reads the registry's free API and keeps the
+  studies led by that name, ignoring case: the registry's search matches words anywhere in
+  a name, so it also finds a subsidiary's studies, which are left out. A company without
+  the field is skipped, and a name no study carries is skipped with the names the search
+  found. Every version of a trial the registry posts is kept (`raw_trials`), and `trials`
+  sets each beside the one before (`latest` marks where a trial stands now). `signals`
+  gets a `trial` row when a trial's status changed (`trial_status`), its primary completion
+  moved by more than 30 days (`trial_date_moved`, both dates in the title) or its first
+  results were posted (`trial_results_posted`), dated by the registry's update; a trial's
+  first stored version gives none. A running trial's estimated primary completion is a
+  calendar event (source `clinicaltrials`), replaced from today on at each refresh, so it
+  moves when the estimate does.
+- **Sector series** (`wl refresh series`): an industry file may name the market series its
+  industry moves with under `series:`, a Yahoo symbol and a name each (see
+  `industries.example/`): a commodity future such as copper, or a fund standing in for a
+  price nobody publishes free, marked "(proxy)" in its name. The job fetches their daily
+  closes for `WL_PRICE_HISTORY_DAYS` days into `raw_series_closes`, kept apart from the
+  peers' and the index's month-ends; one symbol failing is reported and the rest go on.
+  `series_moves` gives each series' last close and its change over 1, 3 and 12 months (21,
+  63 and 252 closes), and `signals` adds a standing `industry` row, `series_move`, to every
+  company of an industry whose series moved 15% or more in a month.
 
 ### Track record
 
@@ -339,6 +397,15 @@ dividends reinvested.
   early reads with a bias: these are companies chosen today, and a weak company that is on
   the list today is often one that recovered. Read them for a part that points the wrong way
   for years, never to tune a threshold.
+- `marts.composite_backtest` puts those parts together each month on the weights of the
+  company's ruleset today, the weights of the parts missing shared among the rest, so
+  `marts.part_record` tests the weighting as well as each part (part `composite`; its scores
+  sit near zero, so read its rank correlation). Our view, the peers and the industry readings
+  have no past on file and stay out of it, and it is no ground for changing a weight.
+- `marts.view_record` measures our view from the first research round on, before the score
+  log began: what followed each review that strengthened, weakened or mixed it, from the
+  review's month-end. It covers few reviews, and a month-end can fall weeks after the news
+  the review reacted to.
 
 Below twelve months of outcomes the numbers are mostly noise (`meaningful` is false); the
 weights should not change on them.
@@ -369,7 +436,7 @@ like "which companies have net cash and trade below 10× EV/EBITDA?".
 | `research` | your view of each company from `research/<slug>.yaml`: since when, the last review, open checks, last and next results days |
 | `thesis` | one company's thesis in full: the checks, the reviews newest first and the dates ahead |
 | `scores` | every company ranked by its decision score, with the verdict (buy, hold, sell) and the main reasons |
-| `score` | one company's score in full: each part and its reason, its own valuation history, its peers |
+| `score` | one company's score in full: each part and its reason, its own valuation history, its peers, and how far the verdict rests on one part or one peer |
 | `industries` | the narrow industries, with the long-term trend and the hype reading and their evidence |
 | `track_record` | how accurate the scores have been: verdicts by bet and parts against peers and a world index, and the parts tried on the past |
 | `positions` | what you hold, from `trades.yaml`: shares, average cost, value and gain per position in its currency and in EUR, your view of it, the total, and the size limits of small bets |
@@ -398,6 +465,27 @@ is saved as `watchlist.yaml.bak`. A `financials: manual` company still needs its
 `financials/<slug>.yaml`; the result says so. The result also gives the company's profile
 (`marts.profile`): established, emerging or pre-revenue, screened from its last three fiscal
 years. Where the figures misread a company, `strategy:` in its entry overrides the screen.
+
+**Estimates and short interest.** Two more Yahoo sources (yfinance, the `yahoo` extra) feed
+`signals` and the research round's data brief. Neither reaches the decision score.
+`wl refresh estimates` stores the day's analyst consensus for earnings per share and revenue
+(this and next quarter, this and next fiscal year; Yahoo's `0q`, `+1q`, `0y`, `+1y`) in
+`raw_estimates`, one snapshot per day, and each reported quarter's earnings per share against
+the consensus before it in `raw_surprises`. The `estimates` view shows the newest snapshot
+and its revision against the newest snapshot a month or more older. Yahoo's labels move on at
+each period end, so two snapshots count as the same period only when their year-ago figures
+agree. A revision therefore needs a month of daily snapshots, and there is none across a
+roll. The `surprises` view dates each quarter by its results day from the calendar. A listing
+without estimates, such as a fund, is skipped. `wl refresh shorts` stores the short interest
+of US listings per settlement date in `raw_short_interest`: the shares sold short, their share
+of the float and the days to cover, plus the share count of the month before. Other listings
+publish none and are skipped. The `short_interest` view gives each company's newest settlement
+and its change since the one before. In `signals`, category `estimates` has `results_beat` and
+`results_miss` for a quarter 5% or more above or below the consensus, and `estimates_cut` and
+`estimates_raised` (standing) when this fiscal year's revenue or EPS consensus moved 5% in a
+month with three or more analysts. Category `price` gains `short_interest_high` (standing) at
+10% of the float and `short_interest_jump` when 25% more shares are sold short than at the
+settlement before, once 5% of the float is.
 
 **Signals.** Ask "what's new in my watchlist?" and Claude starts from `signals`: one row per
 thing worth a look, computed from the stored data whenever the marts build.
@@ -446,7 +534,10 @@ thing worth a look, computed from the stored data whenever the marts build.
   and `small_bets_over_cap` when all of them together cost more than 20%;
 - score: the decision score's verdict (see [The decision score](#the-decision-score)), `buy`
   or `sell` as a standing row; `held` tells "consider adding" from "consider buying" (for a
-  small bet, "add on proof" from "start small").
+  small bet, "add on proof" from "start small"). `challenge_due` stands from the day a
+  company's verdict last moved until a bear-case review answers it, and `verdict_fragile`
+  while that review found the verdict fragile or an artefact (see
+  [A verdict that moves](#a-verdict-that-moves)).
 
 Every row also says whether you hold the company (`held`); those rows come first, and
 `signals(held=true)` lists only them.
@@ -509,12 +600,27 @@ just export                 # exports/valuation.json, exports/financials.json
 `just refresh prices` (or `fx`, `financials`, `filings`, `insiders`) runs one job. Explore the data with
 `duckdb data/watchlist.duckdb` and `SELECT * FROM valuation`.
 
-To refresh every day on a Mac, `just schedule` installs a launchd job that runs `wl refresh`
-from this checkout at 07:00 local time, after New York's close and before Europe opens
-(`just schedule 6` picks another hour). A Mac asleep at that hour runs it when it wakes. It
-logs to `~/Library/Logs/watchlist-data/refresh.log`; `just unschedule` removes it. The track
-record measures each company's last logged score of a month, and a month without a refresh
-cannot be logged afterwards.
+To refresh every day on a Mac, `just schedule` installs two launchd jobs that run from this
+checkout: `wl refresh` at 07:00 local time, after New York's close and before Europe opens,
+and the late pass, `wl refresh prices --stale`, at 13:00 (`just schedule 6 12` picks other
+hours). Yahoo posts some European venues' daily bars hours after the others, so the morning
+run can miss the last close of a few companies. The late pass fetches prices again only for
+the companies whose newest close is older than the last weekday, then rebuilds the marts; with
+every close in it prints `every close is in` and rebuilds nothing. A public holiday makes a
+company look stale, and the pass then fetches nothing new. The jobs log to
+`~/Library/Logs/watchlist-data/refresh.log` and `refresh-late.log`; each run ends with a line
+`refresh finished <UTC time>: <n> jobs, <n> failed`, so a run that stalled has none.
+`just unschedule` removes both jobs. The track record measures each company's last logged
+score of a month, and a month without a refresh cannot be logged afterwards.
+
+Both jobs run under `caffeinate -i`, which keeps the Mac from idle-sleeping while one runs.
+A Mac asleep at the hour runs the job when it wakes. To wake it for the morning refresh,
+`just schedule` prints a line for you to run once, as it needs your password:
+`sudo pmset repeat wakeorpoweron MTWRFSU 06:55:00` (five minutes before the hour);
+`pmset -g sched` shows it.
+
+`wl status` says how fresh the store is: each raw table's newest fetch (UTC) and the newest
+close, with how many companies on the list have it.
 
 With Docker: `docker compose run --rm refresh`, then `docker compose run --rm export`. The
 watchlist is not baked into the image; compose mounts your `watchlist.yaml`. The same image runs
@@ -531,6 +637,8 @@ on a Mac and on a VPS.
 | `wl companies` | list companies with their identifiers and sources |
 | `wl resolve-ids` | look up missing LEIs on GLEIF for ESEF companies |
 | `wl unmapped <slug>` | the company's most frequent tags that `concepts.py` does not map yet |
+| `wl refresh prices --stale` | the late pass: prices again for the companies without the last weekday's close; nothing rebuilt when every close is in |
+| `wl status` | each raw table's newest fetch, and the newest close with how many companies have it |
 
 ## Configuration
 
@@ -550,6 +658,7 @@ Settings come from environment variables or `.env`, all prefixed `WL_`:
 | `WL_VALUATION_HISTORY_YEARS` | `10` | years of monthly closes and FX rates behind the multiples' own history |
 | `WL_INDUSTRIES_DIR` | `industries` | industry files, one `<key>.yaml` per narrow industry |
 | `WL_BENCHMARK_REFRESH_DAYS` | `30` | a region's aggregated industry averages are fetched again after this many days |
+| `WL_BENCHMARK_MAX_AGE_DAYS` | `400` | a region whose newest averages are older than this after a fetch is reported as failed (the new year's file did not come); its averages are kept |
 | `WL_BENCHMARK_INDEX` | `IWDA.AS` | the Yahoo symbol of the index fund (in EUR, dividends reinvested) the track record compares verdicts with |
 | `WL_FILINGS_HISTORY_DAYS` | `365` | days of SEC filings and Form 4s fetched |
 | `WL_HTTP_TIMEOUT_S` | `30` | |
@@ -592,7 +701,7 @@ financials.example/     a hand-entered financials file; copies go in financials/
 research.example/       a research notes file; copies go in research/ (gitignored)
 trades.example.yaml     example trades; copy to trades.yaml (gitignored) and list your own
 industries.example/     an industry file; copies go in industries/ (gitignored)
-launchd/refresh.plist   the daily refresh job `just schedule` installs on macOS
+launchd/refresh.plist   the launchd job `just schedule` fills in twice on macOS: refresh, late pass
 src/wl/
   config.py             typed watchlist model (Pydantic)
   settings.py           WL_* environment settings

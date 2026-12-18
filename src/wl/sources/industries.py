@@ -4,7 +4,8 @@ One YAML file per industry in the industries directory (``industries/<key>.yaml`
 gitignored); ``industries.example/`` shows the format. A file names the watchlist companies
 in the industry, the peers outside the watchlist they are compared with, the multiple to
 compare on, and two readings that are kept apart on purpose: the long-term trend of the
-industry and the hype around it.
+industry and the hype around it. It may also name the market series the industry moves with
+(a commodity's price, a freight rate), whose daily closes the series job fetches.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from wl.models import (
     IndustryEvidence,
     IndustryFile,
     IndustryMember,
+    IndustrySeries,
     Multiple,
     Peer,
     TrendLevel,
@@ -155,6 +157,11 @@ class _Peer(_Strict):
         return self
 
 
+class _Series(_Strict):
+    symbol: str = Field(min_length=1)  # its Yahoo symbol
+    name: str = Field(min_length=1)  # a fund standing in for a price says so: "(proxy)"
+
+
 class _File(_Strict):
     name: str = Field(min_length=1)
     region: str = Field(min_length=1)
@@ -165,6 +172,7 @@ class _File(_Strict):
     peers: tuple[_Peer, ...] = ()
     long_term: _LongTerm | None = None
     hype: _Hype | None = None
+    series: tuple[_Series, ...] = ()
 
     @model_validator(mode="after")
     def _each_peer_once(self) -> Self:
@@ -172,6 +180,15 @@ class _File(_Strict):
         dupes = sorted({s for s in symbols if symbols.count(s) > 1})
         if dupes:
             msg = f"peers listed twice: {', '.join(dupes)}"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _each_series_once(self) -> Self:
+        symbols = [series.symbol for series in self.series]
+        dupes = sorted({s for s in symbols if symbols.count(s) > 1})
+        if dupes:
+            msg = f"series listed twice: {', '.join(dupes)}"
             raise ValueError(msg)
         return self
 
@@ -203,6 +220,10 @@ def parse_industry(path: Path) -> IndustryFile:
         evidence=(
             *_evidence(key, "long_term", long_term.evidence if long_term else ()),
             *_evidence(key, "hype", hype.evidence if hype else ()),
+        ),
+        series=tuple(
+            IndustrySeries(industry=key, symbol=series.symbol, name=series.name)
+            for series in file.series
         ),
     )
 

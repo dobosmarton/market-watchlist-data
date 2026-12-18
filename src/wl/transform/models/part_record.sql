@@ -6,10 +6,12 @@ MODEL (
 -- How well each part of the score foretold what followed, per source, horizon, part, scale
 -- version and benchmark (peers or index):
 --   source              logged: the parts as logged (score_outcomes); backtest: the parts
---                       tried on the past, the own-history part (history_backtest) and those
---                       graded from filed figures (measured_backtest)
+--                       tried on the past (marts.backtests), the own-history part
+--                       (history_backtest), those graded from filed figures
+--                       (measured_backtest) and their composite
 --   scale_version       what the part's points meant (score_parts): points logged on
---                       different scales are measured apart; the backtest uses today's
+--                       different scales are measured apart; the backtest uses today's, and
+--                       the composite the company's highest
 --   mean_ic             the rank correlation between the part's score and the excess
 --                       return among the companies of a month (at least min_companies),
 --                       averaged over the months: above 0, a higher part score went with a
@@ -19,7 +21,9 @@ MODEL (
 --                       and -1 or less, with how many observations each
 --   meaningful          at least min_months months: below that, the numbers are mostly noise
 -- Monthly observations over longer horizons overlap, so neighbouring months are not
--- independent; read the backtest as a direction, not as proof.
+-- independent; read the backtest as a direction, not as proof. The part composite is the
+-- backtested parts together on today's weights: its scores cluster near zero, so its high and
+-- low buckets are thin and mean_ic is the figure to read.
 WITH limits AS (
     SELECT
         3 AS min_companies,
@@ -28,14 +32,24 @@ WITH limits AS (
         -1.0 AS low_to     -- this low or lower counts as "against"
 ),
 
+-- the own history, the parts graded from filed figures and their composite (marts.backtests)
 backtests AS (
-    SELECT slug, 'history' AS part, month, horizon, part_score, excess_peers_pct, excess_index_pct
-    FROM marts.history_backtest
+    SELECT slug, part, month, horizon, part_score, excess_peers_pct, excess_index_pct
+    FROM marts.backtests
+),
+
+-- the scale of each backtested part's points: today's, and the company's highest for the
+-- composite, which is no part of the score (score_parts read once: it takes long to plan)
+versions AS (
+    SELECT slug, part, scale_version FROM marts.score_parts
+),
+
+scales AS (
+    SELECT slug, part, scale_version FROM versions
 
     UNION ALL
 
-    SELECT slug, part, month, horizon, part_score, excess_peers_pct, excess_index_pct
-    FROM marts.measured_backtest
+    SELECT slug, 'composite', max(scale_version) FROM versions GROUP BY slug
 ),
 
 observations AS (
@@ -51,7 +65,7 @@ observations AS (
         'backtest', b.horizon, b.month, b.slug, b.part, s.scale_version, b.part_score,
         b.excess_peers_pct, b.excess_index_pct
     FROM backtests AS b
-    JOIN marts.score_parts AS s USING (slug, part)
+    JOIN scales AS s USING (slug, part)
 ),
 
 -- one row per benchmark

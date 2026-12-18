@@ -18,6 +18,10 @@
 # decide (marts.profile: a profit or positive free cash flow in most of its last three fiscal
 # years, else revenue of EUR 50m); set it only where they misread the company, such as a
 # turnaround or a single good year.
+#
+# trials_sponsor (optional): for a company whose clinical trials you follow, its name exactly as
+# ClinicalTrials.gov gives the lead sponsor ("Acme Biosciences, Inc."); `wl refresh trials`
+# keeps each version of the trials it leads, and their estimated primary completions.
 
 companies:
   # US listings: Twelve Data prices, SEC financials

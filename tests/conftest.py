@@ -309,10 +309,18 @@ def acme_prior_year() -> list[Fact]:
 
 
 def with_notes(store: Store, view: str = "weakened") -> None:
-    """Load ACME's example notes (one check passed) with the view moved to `view`."""
+    """Load ACME's example notes (one check passed) with the view moved to `view`.
+
+    The view rests on the example review's event alone: its failed check is left out, so the
+    one check judged is the one that passed.
+    """
     example = parse_note("acme", ROOT / "research.example" / "acme.yaml")
     moved = example.reviews[1].model_copy(update={"change": view})
-    store.replace_research("acme", [example.model_copy(update={"reviews": (moved,)})])
+    passed = tuple(check for check in example.checks if check.status != "failed")
+    store.replace_research(
+        "acme",
+        [example.model_copy(update={"reviews": (moved,), "checks": passed, "grounds": ()})],
+    )
 
 
 def with_industry(store: Store, tmp_path: Path, **fields: object) -> None:

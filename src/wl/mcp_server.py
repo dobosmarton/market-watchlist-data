@@ -74,6 +74,18 @@ TABLES = {
     "problem says why a line is not used",
     "raw_statement_figures": "Yahoo's quarterly (months 3) and fiscal-year (months 12) "
     "revenue, operating income, net income and D&A, per line (tag); reporting currency",
+    "estimates": "one row per company, measure (eps, revenue) and period (0q this quarter, "
+    "+1q next, 0y this fiscal year, +1y next): analysts' consensus from Yahoo's newest "
+    "snapshot (as_of): avg, low, high, analysts, year_ago and growth_pct against it, ccy; "
+    "revision_pct against the newest snapshot a month or more older (revision_since), null "
+    "across a period roll; raw_estimates keeps every day's snapshot. Not in the score",
+    "surprises": "one row per company and reported quarter (period_end): eps_actual against "
+    "the consensus eps_estimate, surprise_pct (+ above, - below, in %), results_date (the "
+    "results day from calendar, null when unknown); from Yahoo. Not in the score",
+    "short_interest": "one row per US-listed company: the newest settlement's shares_short, "
+    "pct_float (% of the float), days_to_cover, and change_pct against the settlement before "
+    "(prior_settlement); from Yahoo, twice a month; raw_short_interest keeps every "
+    "settlement. Not in the score",
     "balance_sheet": "one row per company, date and basis (annual report or interim): cash, "
     "short-term investments and debt in the reporting currency, worked out once for fin_annual "
     "and fin_ttm; net debt takes off cash and short-term investments",
@@ -146,11 +158,15 @@ TABLES = {
     "or yahoo (Yahoo Finance's estimates, dropped when our notes give the same kind within 45 "
     "days); past results rows are the days each company reported",
     "research": "one row per company with a research file: thesis, view (strengthened, "
-    "weakened, mixed or open) and view_since, last review, open checks",
+    "weakened, mixed or open) and view_since, view_grounds (what the review that set the view "
+    "rests on, in words), last review, open checks",
     "raw_reviews": "one row per research round and company: change (first review, "
-    "strengthened, weakened, mixed, unchanged), the period reviewed, note, source_url",
-    "raw_checks": "what each thesis waits for: question, due, status (open, passed, partly, "
-    "failed, dropped), result and the date judged",
+    "strengthened, weakened, mixed, unchanged), the period reviewed, note, source_url; "
+    "grounds_event, a named event a review that moved the view rests on",
+    "raw_review_grounds": "the checks each review that moved the view cites as its grounds "
+    "(check_id), keyed by the review's slug and date",
+    "raw_checks": "what each thesis waits for: question, added (the day it was written), due, "
+    "status (open, passed, partly, failed, dropped), result and the date judged",
     "valuation_history": "one row per company, month-end and metric (ev_ebitda, "
     "ev_ebitda_cycle on the average EBITDA of up to five years, pe, ev_sales): the multiple on "
     "the annual report that was out by then, back up to ten years; latest marks today's value",
@@ -193,6 +209,22 @@ TABLES = {
     "null), gate, coverage_pct, parts, ruleset, action in words (a small bet's: start small, "
     "add on proof, stop), the main reasons, the company's buy_from (75 for an established "
     "company not settled, else 65) and sell_to",
+    "score_fragility": "one row per logged day (as_of), company and part, from score_log and "
+    "score_part_log: points (what the part adds to the score), score_without (the score had the "
+    "part scored zero) and crosses (score and score_without lie on different sides of the "
+    "company's buy_from or sell_to)",
+    "peers_compared": "one row per industry and peer the peer median is taken over (a multiple "
+    "on the industry's basis: not excluded, not at a loss)",
+    "peer_sensitivity": "one row per company compared on its peers: peers, the median over them, "
+    "and median_low and median_high, the lowest and highest median with any one peer left out "
+    "(low_without and high_without name that peer), with the company's relative_pct against "
+    "each",
+    "verdict_changes": "one row per company and logged day (score_log) whose verdict differs "
+    "from the day logged before (before_as_of, before_verdict, before_score), both with a "
+    "verdict; moved_part and moved_points: the part that moved the score most, in score points",
+    "raw_challenges": "bear-case reviews of a verdict that crossed a line, from the research "
+    "files (challenges): date, the verdict challenged, outcome (stands, fragile, artefact) and "
+    "note; a challenge never changes a score",
     "score_log": "the scores' history: one row per day a refresh logged them and company "
     "(score, verdict, gate, held, thresholds, ruleset: null before rulesets, when every "
     "company was established); never rewritten, kept when a company leaves; score_part_log "
@@ -209,15 +241,30 @@ TABLES = {
     "only), avg_return_pct (with equal stakes, the gain of all of them together) and "
     "worst_return_pct (the largest single loss), meaningful (12+ months)",
     "part_record": "per source (logged, or backtest: the own-history part and the parts graded "
-    "from filed figures tried on the past), horizon, part, scale_version (points on different "
-    "scales are measured apart) and benchmark: mean_ic (rank correlation of the part's score "
-    "with the excess return), average excess where the part said +1 or more, between, -1 or "
-    "less; meaningful",
+    "from filed figures tried on the past, and part composite, the two together on today's "
+    "weights), horizon, part, scale_version (points on different scales are measured apart) "
+    "and benchmark: mean_ic (rank correlation of the part's score with the excess return), "
+    "average excess where the part said +1 or more, between, -1 or less; meaningful",
     "history_backtest": "the own-history part tried on the past: per company and month-end, "
     "the percentile against earlier months only, the part score it gives, what followed",
     "measured_backtest": "the parts graded from filed figures (measured_parts) tried on the "
     "past: per company, part and month-end, the part score on the latest annual report out by "
     "then (period_end), what followed",
+    "backtests": "every part tried on the past, per company, part, month-end and horizon: "
+    "history (history_backtest), quality, strength, progress and dilution (measured_backtest) "
+    "and composite, their weighted average on the weights of the company's ruleset today; "
+    "part_score and the excess over peers and index that followed",
+    "composite_backtest": "the backtested parts together: per company, month-end and horizon, "
+    "the weighted average of the part scores tried that month (history_backtest, "
+    "measured_backtest) on the weights of the company's ruleset today, the missing parts' "
+    "weights shared among the rest (at least 2 parts), and the excess over peers and index "
+    "that followed",
+    "ruleset_of": "one row per company: the ruleset it is scored on (its strategy in profile, "
+    "established without one) and progress_from_checks",
+    "view_record": "per horizon, change (strengthened, weakened or mixed) and benchmark (peers "
+    "or index): what followed the research reviews that moved our view, each from its "
+    "month-end (one a company and month, the later): reviews, months, avg_excess_pct, hit_pct "
+    "(strengthened that beat, weakened that lagged; none for mixed), meaningful (12+ months)",
     "positions": "one row per company we hold shares of (from our trades): shares, avg_cost, "
     "cost, price, value, gain and gain_pct in the trading currency (ccy); cost_eur, value_eur, "
     "gain_eur and gain_eur_pct in EUR (cost at each buy day's rate); weight_pct of all open "
@@ -229,9 +276,27 @@ TABLES = {
     "trades": "one row per trade of ours, oldest first by seq: side, shares, price, fee, the "
     "eur_rate of its day, and after it shares_after, cost_basis and cost_basis_eur (average "
     "cost, fees in); a sell has realised and realised_eur",
+    "trials": "one row per version of a clinical trial a refresh stored (ClinicalTrials.gov, "
+    "for companies with trials_sponsor in watchlist.yaml): phase, status, primary_completion "
+    "(primary_completion_actual false: the sponsor's estimate), completion, results_posted, "
+    "last_update (the day the registry posted the version) and the version before it "
+    "(prior_*); latest marks where each trial stands now",
+    "series_moves": "one row per industry and sector series its file names (a commodity "
+    "future, or a fund standing in for a price: proxy in its name): the last daily close "
+    "(Yahoo) and change_1m_pct, change_3m_pct and change_12m_pct over 21, 63 and 252 closes",
 }
 SignalCategory = Literal[
-    "price", "fundamental", "insider", "filing", "calendar", "research", "position", "score"
+    "price",
+    "fundamental",
+    "insider",
+    "filing",
+    "calendar",
+    "research",
+    "position",
+    "score",
+    "estimates",
+    "trial",
+    "industry",
 ]
 
 # MCP Apps views: one self-contained page, built from ui/ by `just ui`, drawn in hosts that
@@ -464,12 +529,21 @@ def score_of(store: Store, slug: str) -> Row:
         [slug],
     )
     history = store.query("SELECT * FROM own_valuation WHERE slug = ? ORDER BY metric", [slug])
+    fragility = store.query(
+        "SELECT as_of, part, part_score, weight, points, score_without, crosses "
+        "FROM score_fragility WHERE slug = ? "
+        "AND as_of = (SELECT max(as_of) FROM score_log WHERE slug = ?) "
+        "ORDER BY abs(points) DESC, part",
+        [slug, slug],
+    )
 
     return {
         **_cleaned(found[0]),
         "parts": [_cleaned(row) for row in parts],
         "own_history": [_cleaned(row) for row in history],
+        "fragility": [_cleaned(row) for row in fragility],
         "industry": _company_row(store, "peer_valuation", slug),
+        "peer_sensitivity": _company_row(store, "peer_sensitivity", slug),
         "peers": _peers_of(store, slug),
         "funding": _company_row(store, "funding", slug),
         "dilution": _company_row(store, "dilution", slug),
@@ -501,15 +575,18 @@ _TRACK_RECORD_CAVEATS = (
     "are not independent. An outcome is known only once its horizon has passed, so the "
     "longest horizons have no logged outcomes for years; until then only the backtest reads "
     "them. The backtest tries the own-history part and the parts graded from filed figures "
-    "(quality, strength, progress, dilution) on companies chosen today (survivors, and our "
-    "selection), with today's industry, multiple and ruleset: read it as a direction, not "
-    "proof, and never fit the thresholds to it. For small bets the hit rate says little: most "
-    "lose and a few pay for the rest, so read the average return and the largest loss."
+    "(quality, strength, progress, dilution), and the composite of them on today's weights, "
+    "on companies chosen today (survivors, and our selection), with today's industry, "
+    "multiple and ruleset: read it as a direction, not proof, and never fit the thresholds or "
+    "the weights to it. For small bets the hit rate says little: most lose and a few pay for "
+    "the rest, so read the average return and the largest loss. The view record starts with "
+    "the first research round, covers few reviews, and a review's month-end can fall weeks "
+    "after the news it reacted to."
 )
 
 
 def track_record_of(store: Store) -> Row:
-    """How the scores did: the logged verdicts and parts, and the parts tried on the past."""
+    """How the scores did: as logged, tried on the past, and after reviews that moved the view."""
     (log,) = store.query(
         """
         SELECT min(as_of) AS since, max(as_of) AS latest, count(DISTINCT as_of) AS days,
@@ -533,6 +610,7 @@ def track_record_of(store: Store) -> Row:
         WHERE source = 'backtest' ORDER BY horizon, part, benchmark
         """
     )
+    views = store.query("SELECT * FROM view_record ORDER BY horizon, change, benchmark")
 
     return {
         "logged": {
@@ -542,6 +620,7 @@ def track_record_of(store: Store) -> Row:
             "parts": [_cleaned(row) for row in parts],
         },
         "backtest": [_cleaned(row) for row in backtest],
+        "views": [_cleaned(row) for row in views],
         "caveats": _TRACK_RECORD_CAVEATS,
     }
 
@@ -612,13 +691,25 @@ def thesis_of(store: Store, slug: str, today: date) -> Row:
         raise ToolError(msg)
     (summary,) = found
     checks = store.query(
-        "SELECT id, question, due, status, result, judged FROM raw_checks WHERE slug = ? "
-        "ORDER BY status <> 'open', due NULLS LAST, id",
+        "SELECT id, question, added, due, status, result, judged FROM raw_checks "
+        "WHERE slug = ? ORDER BY status <> 'open', due NULLS LAST, id",
         [slug],
     )
     reviews = store.query(
-        "SELECT date, change, period, note, source_url FROM raw_reviews WHERE slug = ? "
-        "ORDER BY date DESC",
+        """
+        SELECT date, change, period, note, source_url,
+               CASE WHEN checks IS NOT NULL OR grounds_event IS NOT NULL
+                   THEN {'checks': coalesce(checks, []::VARCHAR[]), 'event': grounds_event}
+               END AS grounds
+        FROM (
+            SELECT r.*,
+                   (SELECT list(g.check_id ORDER BY g.check_id) FROM raw_review_grounds AS g
+                    WHERE g.slug = r.slug AND g.date = r.date) AS checks
+            FROM raw_reviews AS r
+            WHERE r.slug = ?
+        )
+        ORDER BY date DESC
+        """,
         [slug],
     )
     upcoming = store.query(
@@ -716,8 +807,9 @@ def _in_millions(row: Row) -> Row:
 
 # marts with at most one row per company
 type _CompanyTable = Literal[
-    "peer_valuation", "funding", "dilution", "quality", "strength", "progress", "positions"
-]
+    "peer_valuation", "peer_sensitivity", "funding", "dilution", "quality", "strength",
+    "progress", "positions",
+]  # fmt: skip
 
 
 def _company_row(store: Store, table: _CompanyTable, slug: str) -> Row | None:
@@ -876,6 +968,8 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         years, years of positive free cash flow, revenue in EUR, whether it burns cash). Where
         the figures misread the company (a turnaround, a single good year), offer to set
         `strategy` in its entry with `update_company`; set it only when the user agrees.
+        For a company with clinical trials, `trials_sponsor` is its lead sponsor's name exactly
+        as ClinicalTrials.gov gives it; `refresh` of trials then follows its studies.
         """
         return changed(
             company.slug, change(lambda: live.add_company(settings, company, force=force))
@@ -914,7 +1008,13 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
 
         Start here for "what's new", "what changed" or "anything to watch?". Categories:
         price (200-day average crosses, golden/death crosses, new 52-week highs or lows,
-        drawdowns of 20%+, monthly moves of 15%+, volume spikes), fundamental (revenue
+        drawdowns of 20%+, monthly moves of 15%+, volume spikes; for US listings
+        short_interest_high, 10%+ of the float sold short, and short_interest_jump, 25%+ more
+        shares sold short than at the settlement before once 5%+ of the float, dated by the
+        settlement), estimates (from Yahoo, never in the score: results_beat or results_miss
+        for a quarter's EPS 5%+ above or below the consensus, dated by its results day;
+        estimates_cut or estimates_raised, standing, when this fiscal year's revenue or EPS
+        consensus moved 5%+ in a month with 3+ analysts), fundamental (revenue
         growth or decline and operating margin change in the latest fiscal year and over the
         latest twelve months, on limits by the kind of company and against the twelve months
         a year before where the company's interim reports allow, else against that fiscal
@@ -940,7 +1040,15 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         more than its share of the capital and small_bets_over_cap when all of them together
         do, see `positions`) and score (the decision score's verdict, buy
         or sell, or research for a company that would score buy once a research round forms
-        our view, as a standing row; see `scores`). url links the filing, announcement or
+        our view, as a standing row; see `scores`; challenge_due, standing from the day a
+        company's verdict last moved until a bear-case review in its research file answers
+        it, and verdict_fragile while the latest such review found the verdict fragile or an
+        artefact), trial (ClinicalTrials.gov, for a company with trials_sponsor: trial_status,
+        trial_date_moved when a primary completion moved by more than 30 days,
+        trial_results_posted, dated by the registry's update; a running trial's estimated
+        primary completion is also a calendar event) and industry (series_move, standing, on
+        every company of an industry whose named series, a commodity or freight price, moved
+        15% or more in a month; see series_moves). url links the filing, announcement or
         source.
         held is true on every row of a company we hold shares of, and those rows come first;
         held=true lists only them ("anything I should act on?"), held=false the rest.
@@ -950,7 +1058,7 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         reports in the next two weeks?", category calendar with ahead 14). Check the data's
         date before calling it current. The detail behind them: price_signals,
         fundamental_signals, year_on_year, insider_trades, raw_filings and calendar (via
-        `query`).
+        `query`); estimates, surprises and short_interest for the Yahoo rows.
         """
         today = datetime.now(UTC).date()
         wanted = SignalFilter(slugs, category, days, ahead, held)
@@ -976,10 +1084,15 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
     def thesis(slug: str) -> dict[str, object]:
         """One company's thesis in full: the view, every check, the reviews and dates ahead.
 
-        position is our holding, if we have one (see `positions`).
-        checks come open first, by due date; a judged check has its result and the date it
-        was judged. reviews come newest first, each with its change and the source behind it.
-        upcoming lists the calendar from today on (results, dividends, other dates to watch).
+        position is our holding, if we have one (see `positions`). view_grounds says what the
+        view rests on: the checks the review that set it cites, how each turned out, and any
+        event it names.
+        checks come open first, by due date, each with the day it was added; a judged check
+        has its result and the date it was judged. reviews come newest first, each with its
+        change and the source behind it; one that moved the view has grounds: the ids of
+        checks judged since the review before (written before they were judged), a named
+        event, or both. upcoming lists the calendar from today on (results, dividends, other
+        dates to watch).
         """
         today = datetime.now(UTC).date()
         return read(lambda store: thesis_of(store, slug, today))
@@ -1025,10 +1138,16 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         funding, dilution, long_term and hype, each from -2 (against buying) to +2 (for) with
         its weight and reason.
         own_history: today's multiples against the company's monthly history (percentile 10 =
-        cheaper than in nine months of ten). industry: its multiple against the peer median
-        or the aggregated industry average. peers: each peer's multiple from its report and on
-        trailing figures (excluded ones say why). funding: its cash burn and how many years
-        its cash and short-term investments last (runway_years), as of balance_sheet_end.
+        cheaper than in nine months of ten). fragility: per part of the score as last logged
+        (as_of, today's after a refresh), the points it adds and score_without, the score had
+        it scored zero; crosses marks a part without which the score would fall on the other
+        side of buy_from or sell_to. industry: its
+        multiple against the peer median or the aggregated industry average.
+        peer_sensitivity: for a company compared on its peers, the lowest and highest median
+        with any one peer left out (and which peer), and its multiple against each. peers:
+        each peer's multiple from its report and on trailing figures (excluded ones say why).
+        funding: its cash burn and how many years its cash and short-term investments last
+        (runway_years), as of balance_sheet_end.
         dilution: its share count's growth over the last year and a year over three years.
         quality: its return on capital (or equity), cash conversion and free cash flow after
         share-based pay. strength: its net debt over EBITDA, interest cover and share count
@@ -1053,8 +1172,13 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         return) and the average excess where the part said for, neutral, against. backtest:
         the same per part for the own-history part and the parts graded from filed figures
         (quality, strength, progress, dilution) tried on ten years of the past, an early and
-        biased read. Read caveats before drawing conclusions: below 12 months (meaningful
-        false) do not suggest changing the weights.
+        biased read, and part composite, those parts together on today's weights (its scores
+        sit near zero, so read its mean_ic). views: per horizon, change (strengthened,
+        weakened, mixed) and benchmark, what followed the research reviews that moved our
+        view, from the first research round on: reviews, months, avg_excess_pct, hit_pct (a
+        strengthened view that beat the benchmark, a weakened one that lagged it). Read
+        caveats before drawing conclusions: below 12 months (meaningful false) do not suggest
+        changing the weights.
         """
         return read(track_record_of)
 
@@ -1207,6 +1331,8 @@ def build_server(settings: Settings) -> MCPServer:  # noqa: C901, PLR0915  (a sm
         when the user asks for fresh data. Leave `what` empty to refresh everything.
         `statements` fetches Yahoo's quarterly income statements for companies that file
         no 10-Qs (trailing figures where Yahoo agrees with the annual report).
+        `estimates` keeps the day's analysts' estimates and the quarters' surprises, and
+        `shorts` the short interest of US listings (both Yahoo; neither reaches the score).
         `research` only reloads the notes in research/<slug>.yaml, and `trades` the trades
         in trades.yaml, both without the network. `history` fetches ten years of monthly
         closes, splits and ECB rates, which the multiples' own history is built from.

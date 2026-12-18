@@ -6,7 +6,7 @@ Per-company jobs report a company's failure and carry on; one company never stop
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from functools import partial
 from typing import TYPE_CHECKING, Protocol
@@ -19,6 +19,7 @@ from wl.log import get_logger
 from wl.marts import build_marts
 from wl.models import (
     CalendarEvent,
+    Consensus,
     DateRange,
     Fact,
     Filing,
@@ -26,11 +27,13 @@ from wl.models import (
     IndustryFile,
     InsiderTrade,
     ListingFigures,
-    MarketClose,
     PriceBar,
     PriceHistory,
     ResearchNote,
+    SeriesClose,
+    ShortInterest,
     StatementFigure,
+    Trial,
 )
 from wl.signal_sources import (
     UNCOVERED,
@@ -42,6 +45,7 @@ from wl.signal_sources import (
 )
 from wl.sources import (
     bafin,
+    clinicaltrials,
     damodaran,
     edgar,
     fx,
@@ -51,12 +55,15 @@ from wl.sources import (
     price_history,
     research,
     yahoo_calendar,
+    yahoo_estimates,
     yahoo_figures,
+    yahoo_short_interest,
     yahoo_statements,
 )
 from wl.sources import trades as trades_source
 from wl.sources.bafin import BafinProvider
 from wl.sources.base import MissingIdentifierError, ProviderError
+from wl.sources.clinicaltrials import ClinicalTrialsProvider
 from wl.sources.edgar import EdgarFilingsProvider, EdgarInsidersProvider
 from wl.sources.esef import EsefProvider
 from wl.sources.manual import ManualProvider, WithManualYears
@@ -67,6 +74,8 @@ from wl.sources.prices import EuronextProvider, TwelveDataProvider, YahooProvide
 from wl.sources.research import ResearchProvider
 from wl.sources.sec import SecProvider
 from wl.sources.yahoo_calendar import YahooCalendarProvider
+from wl.sources.yahoo_estimates import YahooEstimatesProvider
+from wl.sources.yahoo_short_interest import YahooShortInterestProvider
 from wl.sources.yahoo_statements import YahooStatementsProvider
 from wl.store import Store
 
@@ -87,6 +96,8 @@ class Job(StrEnum):
     PRICES = "prices"
     FINANCIALS = "financials"
     STATEMENTS = "statements"
+    ESTIMATES = "estimates"
+    SHORTS = "shorts"
     FILINGS = "filings"
     INSIDERS = "insiders"
     CALENDAR = "calendar"
@@ -96,15 +107,18 @@ class Job(StrEnum):
     INDUSTRIES = "industries"
     PEERS = "peers"
     BENCHMARKS = "benchmarks"
+    TRIALS = "trials"
+    SERIES = "series"
 
 
 # What a watchlist change fetches for its company; the other jobs wait for a refresh.
 CORE_JOBS = (Job.FX, Job.PRICES, Job.FINANCIALS)
 # Jobs that read one source for the whole list, whichever companies a refresh was asked for.
-WHOLE_LIST_JOBS = (Job.FX, Job.TRADES, Job.INDUSTRIES, Job.PEERS, Job.BENCHMARKS)
+WHOLE_LIST_JOBS = (Job.FX, Job.TRADES, Job.INDUSTRIES, Job.PEERS, Job.BENCHMARKS, Job.SERIES)
 DAYS_PER_YEAR = 365
 RECENT_RATE_DAYS = 10  # enough days back to hold an ECB rate for a currency seen today
 OWN_INTERIM = "own"  # a company whose own interim figures (10-Qs or typed) give its TTM
+SATURDAY = 5  # date.weekday(): Saturday and Sunday post no closes
 
 
 @dataclass
@@ -179,15 +193,16 @@ class HistoryJob:
 
 
 @dataclass(frozen=True, slots=True)
-class MarketClosesJob:
-    """Monthly closes, dividends included, symbol by symbol: the peers, or the index."""
+class MarketClosesJob[T]:
+    """Closes symbol by symbol: the peers' or the index's monthly ones, or the sector series'."""
 
     symbols: Callable[[], list[str]]
-    fetch: Callable[[str], list[MarketClose]]
-    write: Callable[[str, Sequence[MarketClose]], int]
+    fetch: Callable[[str], list[T]]
+    write: Callable[[str, Sequence[T]], int]
+    job: Job = Job.HISTORY
 
     def run(self, watchlist: Watchlist) -> RunReport:  # noqa: ARG002  (it has no companies)
-        report = RunReport(Job.HISTORY)
+        report = RunReport(self.job)
         for symbol in self.symbols():
             try:
                 closes = self.fetch(symbol)
@@ -272,13 +287,16 @@ class PeersJob:
 class BenchmarksJob:
     """Aggregated industry averages for the regions the industry files name.
 
-    They change once a year, so a region fetched within ``refresh_days`` is left alone.
+    They change once a year, so a region fetched within ``refresh_days`` is left alone. A
+    region whose newest averages are over ``max_age_days`` old after a fetch is reported as
+    failed (the source's address may have moved); its averages are kept, as they were.
     """
 
     regions: Callable[[], dict[str, date | None]]
     fetch: Callable[[str], list[IndustryBenchmark]]
     write: Callable[[str, Sequence[IndustryBenchmark]], int]
     refresh_days: int
+    max_age_days: int
     today: date
 
     def run(self, watchlist: Watchlist) -> RunReport:  # noqa: ARG002  (it has no companies)
@@ -296,11 +314,19 @@ class BenchmarksJob:
                 report.failed[region] = describe_error(exc)
             else:
                 report.rows += self.write(region, rows)
-                report.ok.append(region)
+                self._judge_age(region, rows, report)
         return report
 
     def _is_fresh(self, fetched: date | None) -> bool:
         return fetched is not None and (self.today - fetched).days < self.refresh_days
+
+    def _judge_age(self, region: str, rows: Sequence[IndustryBenchmark], report: RunReport) -> None:
+        newest = max((row.as_of for row in rows), default=None)
+        if newest is not None and (self.today - newest).days > self.max_age_days:
+            dated = f"{newest.day} {newest:%b %Y}"
+            report.failed[region] = f"averages dated {dated}: no newer file found"
+        else:
+            report.ok.append(region)
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,6 +432,39 @@ def run_refresh(
     return reports
 
 
+def last_weekday_before(day: date) -> date:
+    """Return the last weekday before ``day``: the newest close a listing can have by then."""
+    previous = day - timedelta(days=1)
+    while previous.weekday() >= SATURDAY:
+        previous -= timedelta(days=1)
+    return previous
+
+
+def run_late_prices(settings: Settings, watchlist: Watchlist, today: date) -> list[RunReport]:
+    """Fetch the closes again for the companies still without the last weekday's close.
+
+    Yahoo posts some venues' daily bars hours after the others, so the morning refresh can
+    miss them. With every close in, nothing is fetched or rebuilt and no report comes back.
+    A public holiday makes a company look stale; the pass then fetches nothing new.
+    """
+    with Store.open(settings) as store:
+        store.sync_companies(watchlist.companies)
+        stale = store.stale_price_slugs(last_weekday_before(today))
+    if not stale:
+        return []
+    return run_refresh(settings, watchlist, [Job.PRICES], slugs=stale)
+
+
+def closing_line(reports: Sequence[RunReport], finished: datetime) -> str:
+    """Say when a refresh finished and how many of its jobs failed: its log's last line.
+
+    A job failed when any company or symbol in it did.
+    """
+    jobs = f"{len(reports)} job{'' if len(reports) == 1 else 's'}"
+    failed = sum(1 for report in reports if report.failed)
+    return f"refresh finished {finished:%Y-%m-%d %H:%M} UTC: {jobs}, {failed} failed"
+
+
 def log_scores(settings: Settings) -> int:
     """Log the scores the marts give now; a store of its own, as SQLMesh's build is done."""
     with Store.open(settings) as store:
@@ -481,6 +540,18 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
             company.slug, yahoo_calendar.SOURCE, events, today
         ),
     )
+    estimates = CompanyJob[Consensus](
+        Job.ESTIMATES,
+        source_of=lambda _company: yahoo_estimates.SOURCE,
+        providers={yahoo_estimates.SOURCE: YahooEstimatesProvider(today)},
+        write=lambda _company, found: store.write_consensus(found),
+    )
+    shorts = CompanyJob[ShortInterest](
+        Job.SHORTS,
+        source_of=lambda _company: yahoo_short_interest.SOURCE,
+        providers={yahoo_short_interest.SOURCE: YahooShortInterestProvider()},
+        write=lambda _company, rows: store.upsert_short_interest(rows),
+    )
     notes = CompanyJob[ResearchNote](
         Job.RESEARCH,
         source_of=lambda _company: research.SOURCE,
@@ -512,6 +583,8 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
         Job.PRICES: prices,
         Job.FINANCIALS: financials,
         Job.STATEMENTS: statements,
+        Job.ESTIMATES: estimates,
+        Job.SHORTS: shorts,
         Job.FILINGS: filings,
         Job.INSIDERS: insiders,
         Job.CALENDAR: calendar,
@@ -537,7 +610,20 @@ def build_jobs(store: Store, client: httpx.Client, settings: Settings) -> dict[J
             fetch=partial(damodaran.fetch_benchmarks, client),
             write=store.replace_benchmarks,
             refresh_days=settings.benchmark_refresh_days,
+            max_age_days=settings.benchmark_max_age_days,
             today=today,
+        ),
+        Job.TRIALS: CompanyJob[Trial](
+            Job.TRIALS,
+            source_of=lambda _company: clinicaltrials.SOURCE,
+            providers={clinicaltrials.SOURCE: ClinicalTrialsProvider(client)},
+            write=partial(write_trials, store, today),
+        ),
+        Job.SERIES: MarketClosesJob[SeriesClose](
+            symbols=store.series_symbols,
+            fetch=lambda symbol: price_history.fetch_series_closes(symbol, window),
+            write=store.replace_series_closes,
+            job=Job.SERIES,
         ),
     }
 
@@ -553,3 +639,12 @@ def _price_providers(
         api_key = settings.twelvedata_api_key.get_secret_value()
         providers["twelvedata"] = TwelveDataProvider(client, api_key, window)
     return providers
+
+
+def write_trials(store: Store, today: date, company: Company, trials: Sequence[Trial]) -> int:
+    """Store the trial versions not stored yet, and the estimates ahead as calendar events."""
+    events = clinicaltrials.upcoming(trials, today)
+    added = store.add_trials(company.slug, trials)
+    return added + store.replace_upcoming_calendar(
+        company.slug, clinicaltrials.SOURCE, events, today
+    )

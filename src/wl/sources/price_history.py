@@ -6,6 +6,8 @@ later split, so the whole history is on today's share basis; the splits say how 
 older share counts onto it (``marts.share_basis``). The adjusted close also counts
 dividends, so it measures what holding a share returned: the track record compares a
 company with its peers and the benchmark index on it.
+The same daily bars give the sector series an industry file names (a commodity future, or a
+fund standing in for a price) their daily closes.
 Unofficial and for personal use, like the daily prices. Needs the ``yahoo`` extra.
 """
 
@@ -16,7 +18,7 @@ from dataclasses import dataclass
 from operator import attrgetter
 from typing import TYPE_CHECKING, Any
 
-from wl.models import MarketClose, MonthlyClose, PriceHistory, Split
+from wl.models import MarketClose, MonthlyClose, PriceHistory, SeriesClose, Split
 from wl.sources.base import MissingIdentifierError, ProviderError
 from wl.sources.yahoo_figures import currency, number, price
 
@@ -37,6 +39,15 @@ class TradingDay:
     day: date
     close: float
     adj_close: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class Daily:
+    """What one Yahoo request returns: the trading days, the splits, the currency."""
+
+    days: list[TradingDay]
+    splits: list[tuple[date, float]]
+    ccy: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +79,23 @@ def fetch_market_closes(symbol: str, kind: MarketKind, window: DateRange) -> lis
         msg = f"Yahoo gives no currency for {symbol} (wrong symbol?)"
         raise ProviderError(msg)
     return parse_market_closes(symbol, kind, found.ccy, found.months, window)
+
+
+def fetch_series_closes(symbol: str, window: DateRange) -> list[SeriesClose]:
+    """Fetch a sector series' daily closes over the window."""
+    found = _fetch_daily(symbol, window)
+    if found.ccy is None:
+        msg = f"Yahoo gives no currency for {symbol} (wrong symbol?)"
+        raise ProviderError(msg)
+    return parse_series_closes(symbol, found.ccy, found.days)
+
+
+def parse_series_closes(symbol: str, ccy: str, days: Iterable[TradingDay]) -> list[SeriesClose]:
+    """Keep each trading day's close, as quoted (without dividends: a price, not a return)."""
+    return [
+        SeriesClose(symbol=symbol, date=day.day, close=day.close, ccy=ccy, source=SOURCE)
+        for day in days
+    ]
 
 
 def parse_history(
@@ -127,6 +155,12 @@ def _finished(months: Iterable[TradingDay], window: DateRange) -> list[TradingDa
 
 def _fetch_monthly(symbol: str, window: DateRange) -> Monthly:
     """Fetch a symbol's daily closes, its splits and its currency; keep each month's last."""
+    found = _fetch_daily(symbol, window)
+    return Monthly(months=month_ends(found.days), splits=found.splits, ccy=found.ccy)
+
+
+def _fetch_daily(symbol: str, window: DateRange) -> Daily:
+    """Fetch a symbol's daily closes, its splits and its currency."""
     try:
         import yfinance as yf  # noqa: PLC0415  (optional dependency)
         from yfinance.exceptions import YFException  # noqa: PLC0415
@@ -149,13 +183,13 @@ def _fetch_monthly(symbol: str, window: DateRange) -> Monthly:
         msg = f"Yahoo price history for {symbol}: {exc}"
         raise ProviderError(msg) from exc
 
-    months = month_ends(_trading_days(frame))
-    if not months:  # writing nothing would replace the history stored before
+    days = _trading_days(frame)
+    if not days:  # writing nothing would replace the history stored before
         msg = f"Yahoo gives no prices for {symbol} (wrong symbol, or a failed request: try again)"
         raise ProviderError(msg)
 
     ratios = [(stamp.date(), float(ratio)) for stamp, ratio in splits.items()]
-    return Monthly(months=months, splits=ratios, ccy=currency(metadata, "currency"))
+    return Daily(days=days, splits=ratios, ccy=currency(metadata, "currency"))
 
 
 def _trading_days(frame: Any) -> list[TradingDay]:  # noqa: ANN401  (a pandas frame)

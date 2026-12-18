@@ -113,6 +113,8 @@ def render(company: Company) -> list[str]:
     ]
     if company.strategy is not None:
         entry.append(f"strategy: {company.strategy}")
+    if company.trials_sponsor is not None:
+        entry.append(f"trials_sponsor: {_scalar(company.trials_sponsor)}")
     return [f"  - {entry[0]}\n", *(f"    {line}\n" for line in entry[1:])]
 
 

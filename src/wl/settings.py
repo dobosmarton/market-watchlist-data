@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     price_history_days: int = 400
     valuation_history_years: int = 10  # monthly closes and FX rates behind the multiples' history
     benchmark_refresh_days: int = 30  # the aggregated industry averages change once a year
+    # averages older than this after a fetch: the new year's file did not come, so say so
+    benchmark_max_age_days: int = 400
     # what the track record measures a verdict against, beside its peers: a world equity
     # index fund in EUR that reinvests its dividends (iShares Core MSCI World, Amsterdam)
     benchmark_index: str = "IWDA.AS"

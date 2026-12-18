@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import calendar
+import json
 from datetime import date
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -24,7 +25,15 @@ from wl.sources.price_history import TradingDay, parse_market_closes
 from wl.sources.yahoo_figures import currency
 from wl.store import Store
 
-from .conftest import burning_year, fiscal_year, per_year, with_industry, with_notes, year_ends
+from .conftest import (
+    burning_year,
+    fiscal_year,
+    make_company,
+    per_year,
+    with_industry,
+    with_notes,
+    year_ends,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -519,7 +528,7 @@ def test_a_pre_revenue_companys_progress_is_not_tried_on_its_figures(loaded: Sto
     assert (len(graded), len(tried)) == (1, 0)  # fiscal 2024's, today's too
 
 
-def test_the_part_record_reads_both_backtests(loaded: Store) -> None:
+def test_the_part_record_reads_both_backtests_and_their_composite(loaded: Store) -> None:
     with_rising_history(loaded)
     with_index(loaded, *[100.0] * 40, start=date(2022, 4, 30))
 
@@ -527,7 +536,162 @@ def test_the_part_record_reads_both_backtests(loaded: Store) -> None:
         "SELECT DISTINCT part FROM part_record WHERE source = 'backtest' ORDER BY part"
     )
 
-    assert [r["part"] for r in rows] == ["history", "strength"]
+    assert [r["part"] for r in rows] == ["composite", "history", "strength"]
+
+
+# ---------------------------------------------------------------- the composite backtest
+APR_2025 = date(2025, 4, 30)  # the rising history's first month with 36 months before it
+
+
+def tried_in(store: Store, month: date) -> dict[str, float]:
+    """Map each part ACME's backtests try in a month to its score, at the 3-month horizon."""
+    rows = store.query(
+        "SELECT 'history' AS part, part_score FROM history_backtest "
+        "WHERE slug = 'acme' AND month = ? AND horizon = 3 "
+        "UNION ALL SELECT part, part_score FROM measured_backtest "
+        "WHERE slug = 'acme' AND month = ? AND horizon = 3",
+        [month, month],
+    )
+    return {str(r["part"]): float(str(r["part_score"])) for r in rows}
+
+
+def composite_in(store: Store, month: date) -> object:
+    (row,) = store.query(
+        "SELECT part_score FROM composite_backtest "
+        "WHERE slug = 'acme' AND month = ? AND horizon = 3",
+        [month],
+    )
+    return row["part_score"]
+
+
+def test_the_composite_is_the_average_of_the_parts_tried_on_the_rulesets_weights(
+    loaded: Store,
+) -> None:
+    with_rising_history(loaded)
+    loaded.sync_companies([make_company().model_copy(update={"strategy": "emerging"})])
+    parts = tried_in(loaded, APR_2025)  # emerging: progress weighs 0.20, dilution 0.10
+
+    assert composite_in(loaded, APR_2025) == pytest.approx(
+        (0.20 * parts["progress"] + 0.10 * parts["dilution"]) / 0.30
+    )
+
+
+def test_a_month_with_only_one_part_tried_has_no_composite(loaded: Store) -> None:
+    with_rising_history(loaded)  # strength from 2022 on, the own history from April 2025
+
+    strength = loaded.query(
+        "SELECT 1 FROM measured_backtest WHERE month = '2025-03-31' AND horizon = 3"
+    )
+    composite = loaded.query(
+        "SELECT 1 FROM composite_backtest WHERE month = '2025-03-31' AND horizon = 3"
+    )
+
+    assert (len(strength), len(composite)) == (1, 0)
+
+
+def test_the_weights_of_the_parts_not_tried_are_shared_among_the_rest(loaded: Store) -> None:
+    with_rising_history(loaded)  # established, without a quality part, a view, peers or readings
+    parts = tried_in(loaded, APR_2025)
+
+    # history's 0.15 and strength's 0.10 carry the whole weight between them
+    assert composite_in(loaded, APR_2025) == pytest.approx(
+        0.6 * parts["history"] + 0.4 * parts["strength"]
+    )
+
+
+def with_tried_history(store: Store, slug: str, *, ebitda: float, end: float) -> None:
+    """Give `slug` ACME's rising history on the EBITDA given, then a close of `end` by July 2025.
+
+    Its 37 month-ends from April 2022 are each dearer than all before, up to 66 in April 2025.
+    """
+    years = [fiscal_year(y, ebitda=ebitda, shares=100e6) for y in (2021, 2022, 2023, 2024)]
+    facts = [fact.model_copy(update={"slug": slug}) for year in years for fact in year]
+    store.replace_facts(slug, facts)
+    rising = [30.0 + n for n in range(37)]
+    with_closes(store, slug, *rising, 66.0, 66.0, end, start=date(2022, 4, 30))
+    store.upsert_prices([
+        PriceBar(slug=slug, date=date(2026, 10, 27), open=None, high=None, low=None, close=end,
+                 volume=None, ccy="USD", source="t")
+    ])  # fmt: skip
+
+
+def test_the_composite_is_measured_beside_the_parts_tried(loaded: Store) -> None:
+    loaded.sync_companies([make_company(slug) for slug in ("a", "b", "c")])
+    with_index(loaded, *[100.0] * 40, start=date(2022, 4, 30))
+    # the same own history; the more EBITDA, the safer the balance sheet and the higher the rise
+    for slug, ebitda, end in (("a", 1000e6, 80.0), ("b", 300e6, 70.0), ("c", 200e6, 60.0)):
+        with_tried_history(loaded, slug, ebitda=ebitda, end=end)
+
+    (row,) = loaded.query(
+        "SELECT mean_ic, months FROM part_record WHERE source = 'backtest' "
+        "AND part = 'composite' AND horizon = 3 AND benchmark = 'index'"
+    )
+
+    assert (row["mean_ic"], row["months"]) == (pytest.approx(1.0), 1)
+
+
+# ---------------------------------------------------------------- what followed a moved view
+def with_review(store: Store, day: date, change: str) -> None:
+    """File a research review of ACME's thesis on `day`, as a research round does."""
+    store.query(
+        "INSERT INTO raw_reviews (slug, date, change, note, fetched_at) "
+        "VALUES ('acme', ?, ?, 'a note', now())",
+        [day, change],
+    )
+
+
+def with_a_beat(store: Store) -> None:
+    """ACME up 10% from January to April 2025 while the index rose 4%."""
+    with_closes(store, "acme", 100.0, 102.0, 104.0, 110.0)
+    with_index(store, 100.0, 101.0, 102.0, 104.0)
+
+
+def views_over_three_months(store: Store) -> list[Row]:
+    return store.query("SELECT * FROM view_record WHERE horizon = 3 AND benchmark = 'index'")
+
+
+@pytest.mark.parametrize(
+    ("change", "hit_pct"),
+    [("strengthened", 100.0), ("weakened", 0.0), ("mixed", None)],
+    ids=["a strengthened view then a beat is a hit", "a weakened view then a beat is a miss",
+         "a mixed view has no hit rate"],
+)  # fmt: skip
+def test_a_review_that_moved_the_view_is_judged_by_what_followed(
+    loaded: Store, change: str, hit_pct: float | None
+) -> None:
+    with_review(loaded, date(2025, 1, 15), change)
+    with_a_beat(loaded)
+
+    (row,) = views_over_three_months(loaded)
+
+    assert (row["change"], row["hit_pct"]) == (change, hit_pct)
+
+
+def test_two_reviews_in_a_month_count_once_with_the_later(loaded: Store) -> None:
+    with_review(loaded, date(2025, 1, 5), "weakened")
+    with_review(loaded, date(2025, 1, 25), "strengthened")
+    with_a_beat(loaded)
+
+    rows = views_over_three_months(loaded)
+
+    assert [(r["change"], r["reviews"]) for r in rows] == [("strengthened", 1)]
+
+
+def test_a_review_that_left_the_view_where_it_was_is_no_observation(loaded: Store) -> None:
+    with_review(loaded, date(2025, 1, 5), "first review")
+    with_review(loaded, date(2025, 1, 25), "unchanged")
+    with_a_beat(loaded)
+
+    assert views_over_three_months(loaded) == []
+
+
+def test_a_horizon_not_yet_passed_gives_no_view_row(loaded: Store) -> None:
+    with_review(loaded, date(2025, 1, 15), "strengthened")
+    with_a_beat(loaded)  # three months of what followed, not six
+
+    rows = loaded.query("SELECT 1 FROM view_record WHERE horizon = 6")
+
+    assert rows == []
 
 
 # ---------------------------------------------------------------- the tool
@@ -542,3 +706,16 @@ def test_the_track_record_tool_reports_the_log_and_the_caveats(loaded: Store) ->
     assert (log["days"], log["months"], log["next_outcome_due"]) == (1, 1, "2027-01-31")
     assert found["backtest"] == []
     assert "12 months" in str(found["caveats"])
+
+
+def test_the_track_record_tool_reports_what_followed_each_moved_view_as_text(
+    loaded: Store,
+) -> None:
+    with_review(loaded, date(2025, 1, 15), "strengthened")
+    with_a_beat(loaded)
+
+    found = json.loads(json.dumps(track_record_of(loaded)))  # plain values only, so usable as text
+
+    assert [(v["horizon"], v["change"], v["benchmark"], v["hit_pct"]) for v in found["views"]] == [
+        (3, "strengthened", "index", 100.0)
+    ]

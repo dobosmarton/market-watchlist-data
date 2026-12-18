@@ -1,0 +1,56 @@
+{
+  "studies": [
+    {
+      "protocolSection": {
+        "identificationModule": {
+          "nctId": "NCT09000001",
+          "briefTitle": "A Study of AC-101 in Adults With Widget Syndrome"
+        },
+        "statusModule": {
+          "overallStatus": "RECRUITING",
+          "primaryCompletionDateStruct": {"date": "2030-04", "type": "ESTIMATED"},
+          "completionDateStruct": {"date": "2030-10-15"},
+          "lastUpdatePostDateStruct": {"date": "2026-11-23"}
+        },
+        "sponsorCollaboratorsModule": {"leadSponsor": {"name": "Acme Biosciences, Inc."}},
+        "designModule": {"phases": ["PHASE2"]}
+      }
+    },
+    {
+      "protocolSection": {
+        "identificationModule": {
+          "nctId": "NCT09000002",
+          "briefTitle": "A Study of BL-7 in Healthy Volunteers"
+        },
+        "statusModule": {
+          "overallStatus": "COMPLETED",
+          "primaryCompletionDateStruct": {"date": "2019-03-01", "type": "ACTUAL"},
+          "completionDateStruct": {"date": "2019-03-01"},
+          "lastUpdatePostDateStruct": {"date": "2020-01-15"}
+        },
+        "sponsorCollaboratorsModule": {
+          "leadSponsor": {"name": "Beta Labs is now a wholly owned subsidiary of Acme Biosciences"}
+        },
+        "designModule": {"phases": ["PHASE1"]}
+      }
+    },
+    {
+      "protocolSection": {
+        "identificationModule": {
+          "nctId": "NCT09000003",
+          "briefTitle": "A Dose-finding Study of AC-55 in Gadget Disease"
+        },
+        "statusModule": {
+          "overallStatus": "COMPLETED",
+          "primaryCompletionDateStruct": {"date": "2025-04-12", "type": "ACTUAL"},
+          "completionDateStruct": {"date": "2025-04-12"},
+          "resultsFirstPostDateStruct": {"date": "2026-05-01"},
+          "lastUpdatePostDateStruct": {"date": "2026-05-01"}
+        },
+        "sponsorCollaboratorsModule": {"leadSponsor": {"name": "Acme Biosciences, Inc."}},
+        "designModule": {"phases": ["PHASE1", "PHASE2"]}
+      }
+    }
+  ],
+  "nextPageToken": "page-2"
+}

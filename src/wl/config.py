@@ -48,6 +48,8 @@ class Company(_Frozen):
     sources: Sources
     # the owner's choice where the screen of its figures misreads it (a turnaround, one good year)
     strategy: Strategy | None = None
+    # a company whose trials we follow: its name as ClinicalTrials.gov gives the lead sponsor
+    trials_sponsor: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def _euronext_needs_a_euronext_listing(self) -> Company:

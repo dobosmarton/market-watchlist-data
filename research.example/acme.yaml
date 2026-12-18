@@ -8,9 +8,25 @@
 #            first review | strengthened | weakened | mixed | unchanged
 #          The current view is the latest strengthened, weakened or mixed; unchanged rounds
 #          carry it forward, and it is "open" until a review moves it.
+#          grounds: what a review that moves the view rests on; no other review has any.
+#            checks  ids of checks judged after the previous review and by this one, each
+#                    added before it was judged. A strengthened review cites no failed
+#                    check, a weakened one no passed check; mixed may cite any.
+#            event   a named event no check foresaw, one line of at most 120 characters,
+#                    with the review's source_url behind it.
+#          Name checks, an event or both; a round with nothing to cite leaves the view
+#          unchanged.
 # checks   what the thesis waits for. id: lower-case letters, digits and dashes, unique.
+#          added: the day the check was written, on or before its due and judged dates.
 #          status: open (the default) | passed | partly | failed | dropped; once it is no
 #          longer open, give the result and the date it was judged.
+# challenges  bear-case reviews of a verdict of the decision score that crossed a line
+#          (marts.verdict_changes), oldest first, at most one a day. verdict: the verdict
+#          challenged (buy | hold | sell). outcome: stands | fragile (it rests on one part or
+#          one peer) | artefact (the company's own inputs would not have crossed the line;
+#          what it is compared with, or a rule of the score, did).
+#          A crossing stands as a challenge_due signal until a challenge dated on or after it
+#          is on file; a challenge never changes the score.
 # events   dated things to watch. kind: results (the default) | ex_dividend | dividend |
 #          guidance | event. confirmed: true when the company announced the date. A date
 #          here replaces Yahoo's estimate of the same kind within 45 days.
@@ -31,23 +47,44 @@ reviews:
     period: Q3 2026
     note: Orders fell again (-6%) and the order guide was cut; margin and cash held.
     source_url: https://example.com/acme/q3-2026
+    grounds:
+      checks: [q3-orders]  # judged since the previous review
+      event: Order guide cut  # no check foresaw it
   - date: 2026-11-17
     change: unchanged
     note: No new period; no company news.
 
 checks:
   - id: q4-orders
+    added: 2026-11-07
     question: Q4 order intake returns to growth year on year
     due: 2027-02-12
   - id: cash-conversion
+    added: 2026-10-10
     question: Cash conversion above 90% for 2026
     due: 2027-02-12
   - id: q3-margin
+    added: 2026-10-10
     question: Q3 operating margin at or above 14.5%
     due: 2026-11-07
     status: passed
     result: 15.1%, up 0.4 points
     judged: 2026-11-07
+  - id: q3-orders
+    added: 2026-10-10
+    question: Q3 order intake returns to growth year on year
+    due: 2026-11-07
+    status: failed
+    result: Down 6% year on year
+    judged: 2026-11-07
+
+challenges:
+  - date: 2026-11-10
+    verdict: sell
+    outcome: stands
+    note: >-
+      The move from hold to sell follows the weakened thesis: orders fell again and the order
+      guide was cut. With any one part or any one peer left out it is still a sell.
 
 events:
   - date: 2027-02-12

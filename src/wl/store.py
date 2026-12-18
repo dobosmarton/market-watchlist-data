@@ -6,6 +6,7 @@ The ``marts`` schema is built by SQLMesh (``wl.marts.build_marts``) from ``wl/tr
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Self, cast
 
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from wl.config import Company
     from wl.models import (
         CalendarEvent,
+        Consensus,
         Fact,
         Filing,
         FxRate,
@@ -36,7 +38,10 @@ if TYPE_CHECKING:
         PriceBar,
         PriceHistory,
         ResearchNote,
+        SeriesClose,
+        ShortInterest,
         StatementFigure,
+        Trial,
     )
     from wl.settings import Settings
 
@@ -104,12 +109,27 @@ CREATE TABLE IF NOT EXISTS raw_theses (
 CREATE TABLE IF NOT EXISTS raw_reviews (
     slug VARCHAR NOT NULL, date DATE NOT NULL, change VARCHAR NOT NULL, period VARCHAR,
     note VARCHAR NOT NULL, source_url VARCHAR, fetched_at TIMESTAMP NOT NULL,
+    grounds_event VARCHAR,
     PRIMARY KEY (slug, date)
 );
 CREATE TABLE IF NOT EXISTS raw_checks (
     slug VARCHAR NOT NULL, id VARCHAR NOT NULL, question VARCHAR NOT NULL, due DATE,
     status VARCHAR NOT NULL, result VARCHAR, judged DATE, fetched_at TIMESTAMP NOT NULL,
+    added DATE,
     PRIMARY KEY (slug, id)
+);
+-- the grounds came later: a store made before gets their columns here
+ALTER TABLE raw_reviews ADD COLUMN IF NOT EXISTS grounds_event VARCHAR;
+ALTER TABLE raw_checks ADD COLUMN IF NOT EXISTS added DATE;
+CREATE TABLE IF NOT EXISTS raw_review_grounds (
+    slug VARCHAR NOT NULL, date DATE NOT NULL, check_id VARCHAR NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (slug, date, check_id)
+);
+CREATE TABLE IF NOT EXISTS raw_challenges (
+    slug VARCHAR NOT NULL, date DATE NOT NULL, verdict VARCHAR NOT NULL,
+    outcome VARCHAR NOT NULL, note VARCHAR NOT NULL, fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (slug, date)
 );
 CREATE TABLE IF NOT EXISTS raw_trades (
     id VARCHAR PRIMARY KEY, seq INTEGER NOT NULL, slug VARCHAR NOT NULL, date DATE NOT NULL,
@@ -161,6 +181,23 @@ CREATE TABLE IF NOT EXISTS raw_industry_benchmarks (
     ev_ebitda DOUBLE, pe DOUBLE, ev_sales DOUBLE, fetched_at TIMESTAMP NOT NULL,
     PRIMARY KEY (source, region, industry)
 );
+CREATE TABLE IF NOT EXISTS raw_trials (
+    slug VARCHAR NOT NULL, nct_id VARCHAR NOT NULL, title VARCHAR NOT NULL, phase VARCHAR,
+    status VARCHAR NOT NULL, primary_completion DATE, primary_completion_actual BOOLEAN NOT NULL,
+    completion DATE, results_posted DATE, last_update DATE NOT NULL, source VARCHAR NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (slug, nct_id, last_update)
+);
+CREATE TABLE IF NOT EXISTS raw_industry_series (
+    industry VARCHAR NOT NULL, symbol VARCHAR NOT NULL, name VARCHAR NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (industry, symbol)
+);
+CREATE TABLE IF NOT EXISTS raw_series_closes (
+    symbol VARCHAR NOT NULL, date DATE NOT NULL, close DOUBLE NOT NULL, ccy VARCHAR NOT NULL,
+    source VARCHAR NOT NULL, fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (symbol, date)
+);
 CREATE TABLE IF NOT EXISTS score_log (
     as_of DATE NOT NULL, slug VARCHAR NOT NULL, score DOUBLE NOT NULL, verdict VARCHAR,
     gate VARCHAR, coverage_pct DOUBLE NOT NULL, held BOOLEAN NOT NULL,
@@ -182,6 +219,24 @@ CREATE TABLE IF NOT EXISTS raw_statement_figures (
     ccy VARCHAR NOT NULL, source VARCHAR NOT NULL, fetched_at TIMESTAMP NOT NULL,
     PRIMARY KEY (slug, tag, months, period_end)
 );
+CREATE TABLE IF NOT EXISTS raw_estimates (
+    slug VARCHAR NOT NULL, as_of DATE NOT NULL, measure VARCHAR NOT NULL,
+    period VARCHAR NOT NULL, avg DOUBLE NOT NULL, low DOUBLE, high DOUBLE, analysts INTEGER,
+    year_ago DOUBLE, ccy VARCHAR, source VARCHAR NOT NULL, fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (slug, measure, period, as_of)
+);
+CREATE TABLE IF NOT EXISTS raw_surprises (
+    slug VARCHAR NOT NULL, period_end DATE NOT NULL, eps_actual DOUBLE NOT NULL,
+    eps_estimate DOUBLE, surprise_pct DOUBLE, source VARCHAR NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (slug, period_end)
+);
+CREATE TABLE IF NOT EXISTS raw_short_interest (
+    slug VARCHAR NOT NULL, settlement DATE NOT NULL, shares_short DOUBLE NOT NULL,
+    pct_float DOUBLE, days_to_cover DOUBLE, source VARCHAR NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (slug, settlement)
+);
 CREATE TABLE IF NOT EXISTS concept_map (
     concept VARCHAR NOT NULL, taxonomy VARCHAR NOT NULL, tag VARCHAR NOT NULL,
     priority INTEGER NOT NULL, kind VARCHAR NOT NULL
@@ -197,18 +252,44 @@ ALTER TABLE companies ADD COLUMN IF NOT EXISTS strategy VARCHAR;
 
 
 # the raw tables that hold one company's rows, all cleared by `delete_company`
-_RESEARCH_TABLES = ("raw_theses", "raw_reviews", "raw_checks")
+_RESEARCH_TABLES = (
+    "raw_theses", "raw_reviews", "raw_review_grounds", "raw_checks", "raw_challenges",
+)  # fmt: skip
 _HISTORY_TABLES = ("raw_prices_monthly", "raw_splits")
 # the scores' history: kept when a company leaves, so a dropped Buy stays in the track record
 _LOG_TABLES = ("score_log", "score_part_log")
 _INDUSTRY_TABLES = (
     "raw_industries", "raw_industry_members", "raw_peers", "raw_industry_evidence",
+    "raw_industry_series",
 )  # fmt: skip
 _COMPANY_TABLES = (
     "raw_prices", "raw_facts", "raw_filings", "raw_insider_trades", "raw_calendar",
+    "raw_estimates", "raw_surprises", "raw_short_interest",
     "raw_trades", "raw_industry_members", "raw_statement_figures", *_RESEARCH_TABLES,
     *_HISTORY_TABLES,
+    "raw_trials",
 )  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class Freshness:
+    """How fresh the store is: what `wl status` prints."""
+
+    fetched: dict[str, datetime | None]  # each raw table a job writes: its newest fetch (UTC)
+    price_date: date | None  # the newest close of a company on the list
+    priced: int  # the companies whose newest close is on that day
+    companies: int  # the companies on the list
+
+    def lines(self) -> list[str]:
+        width = max(map(len, self.fetched), default=0)
+        tables = [
+            f"{table:{width}}  {'never' if at is None else f'{at:%Y-%m-%d %H:%M} UTC'}"
+            for table, at in self.fetched.items()
+        ]
+        if self.price_date is None:
+            return [*tables, f"no closes yet for the {self.companies} companies on the list"]
+        closes = f"newest close {self.price_date}: {self.priced} of {self.companies} companies"
+        return [*tables, closes]
 
 
 class Store:
@@ -277,6 +358,31 @@ class Store:
             self._con.execute("DELETE FROM raw_statement_figures WHERE slug = ?", [slug])
             return self._write("INSERT INTO raw_statement_figures", figures)
 
+    def write_consensus(self, found: Sequence[Consensus]) -> int:
+        """Keep the day's estimates beside the earlier days' and upsert the quarters' surprises.
+
+        A revision is the difference between two days' snapshots, so earlier days stay; fetching
+        again the same day replaces that day's.
+        """
+        with self._transaction():
+            written = 0
+            for consensus in found:
+                written += self._write("INSERT OR REPLACE INTO raw_estimates", consensus.estimates)
+                written += self._write("INSERT OR REPLACE INTO raw_surprises", consensus.surprises)
+            return written
+
+    def upsert_short_interest(self, rows: Sequence[ShortInterest]) -> int:
+        """Upsert settlements; one known by its shares alone never replaces a stored one.
+
+        Yahoo gives the month before's settlement as a share count only, while the row stored
+        when that settlement was the newest also has its share of the float.
+        """
+        whole = [row for row in rows if row.pct_float is not None]
+        bare = [row for row in rows if row.pct_float is None]
+        with self._transaction():
+            written = self._write("INSERT OR REPLACE INTO raw_short_interest", whole)
+            return written + self._write("INSERT OR IGNORE INTO raw_short_interest", bare)
+
     def upsert_filings(self, filings: Sequence[Filing]) -> int:
         return self._write("INSERT OR REPLACE INTO raw_filings", filings)
 
@@ -312,7 +418,9 @@ class Store:
                     "INSERT INTO raw_theses VALUES (?, ?, ?)", [slug, note.thesis, fetched_at]
                 )
                 written += 1 + self._write("INSERT INTO raw_reviews", note.reviews)
+                written += self._write("INSERT INTO raw_review_grounds", note.grounds)
                 written += self._write("INSERT INTO raw_checks", note.checks)
+                written += self._write("INSERT INTO raw_challenges", note.challenges)
                 written += self._write("INSERT INTO raw_calendar", note.events)
             return written
 
@@ -391,6 +499,7 @@ class Store:
                 written += self._write("INSERT INTO raw_industry_members", file.members)
                 written += self._write("INSERT INTO raw_peers", file.peers)
                 written += self._write("INSERT INTO raw_industry_evidence", file.evidence)
+                written += self._write("INSERT INTO raw_industry_series", file.series)
             return written
 
     def upsert_listing_figures(self, figures: Sequence[ListingFigures]) -> int:
@@ -417,6 +526,11 @@ class Store:
         )
         return {str(row["region"]): cast("date | None", row["fetched"]) for row in rows}
 
+    def series_symbols(self) -> list[str]:
+        """Yahoo symbols of the sector series the industry files name."""
+        rows = self.query("SELECT DISTINCT symbol FROM raw_industry_series ORDER BY 1")
+        return [str(row["symbol"]) for row in rows]
+
     def replace_ledger(self, ledger: Ledger) -> int:
         """Replace the whole ledger with the file's trades and its capital (none unstated)."""
         stated = [] if ledger.capital is None else [ledger.capital]
@@ -425,6 +539,24 @@ class Store:
             self._con.execute("DELETE FROM raw_capital")
             self._write("INSERT INTO raw_capital", stated)
             return self._write("INSERT INTO raw_trades", ledger.trades)
+
+    def add_trials(self, slug: str, trials: Sequence[Trial]) -> int:
+        """Keep each version of a company's trials the registry posts; return how many were new.
+
+        A version is a trial's record as of the day the registry posted it, so one stored
+        before is left as it is.
+        """
+        count = "SELECT count(*) AS n FROM raw_trials WHERE slug = ?"
+        (before,) = self.query(count, [slug])
+        self._write("INSERT OR IGNORE INTO raw_trials", trials)
+        (after,) = self.query(count, [slug])
+        return cast("int", after["n"]) - cast("int", before["n"])
+
+    def replace_series_closes(self, symbol: str, closes: Sequence[SeriesClose]) -> int:
+        """Replace a sector series' daily closes (the source returns the window whole)."""
+        with self._transaction():
+            self._con.execute("DELETE FROM raw_series_closes WHERE symbol = ?", [symbol])
+            return self._write("INSERT INTO raw_series_closes", closes)
 
     def delete_company(self, slug: str) -> None:
         """Drop a company's data (it left the watchlist, or its add was undone)."""
@@ -504,6 +636,50 @@ class Store:
             [slug, source],
         )
         return {str(row["id"]) for row in rows}
+
+    def stale_price_slugs(self, expected: date) -> set[str]:
+        """Companies on the list whose newest close is older than ``expected``, or missing."""
+        rows = self.query(
+            "SELECT c.slug FROM companies AS c LEFT JOIN raw_prices AS p USING (slug) "
+            "GROUP BY c.slug HAVING coalesce(max(p.date) < ?, true)",
+            [expected],
+        )
+        return {str(row["slug"]) for row in rows}
+
+    def freshness(self) -> Freshness:
+        """Each raw table's newest fetch, and the newest close with how many companies have it.
+
+        The raw tables are the ones with a ``fetched_at`` column: every job writes one.
+        """
+        tables = self.query(
+            "SELECT DISTINCT table_name FROM duckdb_columns() "
+            "WHERE database_name = current_database() AND schema_name = 'main' "
+            "AND column_name = 'fetched_at' ORDER BY 1"
+        )
+        fetched: dict[str, datetime | None] = {}
+        for row in tables:
+            table = str(row["table_name"])
+            (newest,) = self.query(f"SELECT max(fetched_at) AS at FROM {table}")  # noqa: S608
+            fetched[table] = cast("datetime | None", newest["at"])
+
+        (closes,) = self.query(
+            """
+            WITH newest AS (
+                SELECT c.slug, max(p.date) AS date
+                FROM companies AS c LEFT JOIN raw_prices AS p USING (slug)
+                GROUP BY c.slug
+            )
+            SELECT max(date) AS price_date, count(*) AS companies,
+                   count(*) FILTER (WHERE date = (SELECT max(date) FROM newest)) AS priced
+            FROM newest
+            """
+        )
+        return Freshness(
+            fetched=fetched,
+            price_date=cast("date | None", closes["price_date"]),
+            priced=cast("int", closes["priced"]),
+            companies=cast("int", closes["companies"]),
+        )
 
     def gaps(self, today: date) -> list[Row]:
         """Companies whose figures miss concepts, are out of date or give a doubtful market cap.

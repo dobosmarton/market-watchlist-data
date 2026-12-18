@@ -4,6 +4,8 @@
 - Before finishing any change, run `just check` (ruff format, ruff check, basedpyright strict,
   ty, pytest with coverage ≥ 85%). All must pass; ty is informational. pytest runs on one
   worker per core; pass `-n 0` to run a few tests in one process.
+- Don't edit models while the scheduled jobs run: the 07:00 refresh until about 08:30, and the
+  13:00 late pass (`wl refresh prices --stale`, `launchd/refresh.plist`) for a few minutes.
 - Tests never touch the network: mock HTTP with respx and keep payloads in `tests/fixtures/`.
 - Sources return typed records from `wl.models`; storage and SQL never see raw API payloads.
 - Monetary values stay in the company's reporting currency in `raw_facts` and `fin_annual`
@@ -36,6 +38,8 @@
 - Research notes (`research/<slug>.yaml`, gitignored; `research.example/acme.yaml` documents
   the format and a test loads it) are the owner's own view. The current view is derived in
   `marts.research`, never stored; keep the example and `sources/research.py` in step.
+  A review moves the view only on grounds (`grounds:`): checks added before they were judged
+  since the review before, a named event, or both; `view_grounds` says what the view rests on.
 - Trades (`trades.yaml`, gitignored; `trades.example.yaml` documents the format and a test
   loads it) are the owner's own buys and sells, read whole by `Job.TRADES`. Positions are
   derived in `marts.trades` and `marts.positions` (average cost, fees in; EUR at each trade
@@ -60,6 +64,12 @@
   figures (10-Qs, or `interim:` periods typed in `financials/<slug>.yaml`, form `interim`)
   always win and the two never mix for one company. Yahoo's figures never reach the decision
   score: `peer_valuation`'s fallback takes such a company's fiscal year.
+- Analysts' estimates (`raw_estimates`, a snapshot per fetch day, and `raw_surprises`;
+  `Job.ESTIMATES`) and US short interest (`raw_short_interest`, per settlement; `Job.SHORTS`)
+  come from Yahoo and feed only `marts.signals` (through `marts.estimates`, `marts.surprises`
+  and `marts.short_interest`) and the data brief, never the decision score. A revision is our
+  own difference between two snapshots of one period: Yahoo's labels (`0q`, `0y` ...) roll at
+  each period end, which a changed `year_ago` shows (for `+1y`, the `0y` row's).
 - The decision score (`marts.score_parts`, `marts.scores`) only compares a company with its
   own history, its own figures (cash against its burn, `marts.funding`; its share count
   against earlier years, `marts.dilution`; its returns and debt on fixed thresholds,
@@ -82,11 +92,15 @@
   peer's report. An industry never mixes the two bases (`marts.peer_multiples`).
 - The score log (`score_log`, `score_part_log`, written by `run_refresh` after the marts
   build) is history: never rewrite past days and never delete it with a company. Outcomes,
-  the track record and the backtest are derived in the marts. When what a part's points mean
+  the track record, the backtest and the view record are derived in the marts. When what a part's points mean
   changes, raise `scale_version` in `score_parts.sql`. Each score is logged with its ruleset;
   rows logged before rulesets have none and count as established. The backtests use only
   what was known on each past day (an annual report from `marts.annual_reports`' date on)
   and today's thresholds: never tune a threshold to them.
+- A verdict change (`marts.verdict_changes`) stands as `challenge_due` until `challenges:` in
+  the company's research file answers it; a challenge never changes a score. The peers a
+  median is taken over are `marts.peers_compared`, read by `peer_valuation` and
+  `peer_sensitivity` alike.
 - A company's cash, short-term investments and debt are worked out once, in
   `marts.balance_sheet` (annual report dates and interim period ends); `fin_annual` and
   `fin_ttm` read it, never their own formula. Net debt takes off cash and short-term
@@ -111,5 +125,15 @@
 - A company's strategy (established, emerging, pre_revenue) is `marts.profile`'s screen of its
   own figures, unless the owner set `strategy:` in its watchlist entry; never chosen by slug.
   The screen's thresholds live in its `limits` CTE.
+- Trials: `trials_sponsor` in a watchlist entry is the registry's own lead sponsor name, and
+  `Job.TRIALS` keeps only the studies led by exactly that name (ignoring case). Each version
+  the registry posts is a row of `raw_trials`, inserted once (`INSERT OR IGNORE`); a change is
+  a version against the one before (`marts.trials`), never an overwrite. Running trials'
+  estimated primary completions are `raw_calendar` rows of source `clinicaltrials`, written
+  with `replace_upcoming_calendar`. Nothing from the registry reaches the decision score.
+- Sector series: `series:` in an industry file names Yahoo symbols (`raw_industry_series`);
+  `Job.SERIES` keeps their daily closes in `raw_series_closes`, never in `raw_market_closes`
+  (month-ends that feed the track record). `marts.series_moves` and the `series_move` signal
+  read them; the decision score never does.
 - Do not commit `.env`, `data/`, `exports/`, `financials/`, `research/`, `industries/` or
   `trades.yaml`.

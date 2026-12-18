@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  A daily `wl refresh` on macOS. `just schedule` fills in the @...@ placeholders and loads it
-  into ~/Library/LaunchAgents; `just unschedule` takes it out. A Mac asleep at the hour runs it
-  when it wakes.
+  A daily `wl` job on macOS. `just schedule` fills in the @...@ placeholders (the label, the
+  arguments of `wl`, the hour and the log) once for each of two jobs and loads both into
+  ~/Library/LaunchAgents: the full `wl refresh` at 07:00, and at 13:00 the late pass of
+  `wl refresh prices` for the closes Yahoo posts hours late. `just unschedule` takes both out.
+  caffeinate keeps the Mac from idle-sleeping while a job runs. A Mac asleep at the hour runs
+  the job when it wakes; `just schedule` prints the pmset line that wakes it for the morning.
+  (No two hyphens in a row in this comment: XML forbids them here.)
 -->
 <plist version="1.0">
 <dict>
@@ -11,10 +15,12 @@
     <string>@LABEL@</string>
     <key>ProgramArguments</key>
     <array>
+        <string>/usr/bin/caffeinate</string>
+        <string>-i</string>
         <string>@UV@</string>
         <string>run</string>
         <string>wl</string>
-        <string>refresh</string>
+        @ARGS@
     </array>
     <!-- settings, .env and the private files are read relative to the checkout -->
     <key>WorkingDirectory</key>
@@ -32,9 +38,9 @@
         <integer>0</integer>
     </dict>
     <key>StandardOutPath</key>
-    <string>@LOGS@/refresh.log</string>
+    <string>@LOG@</string>
     <key>StandardErrorPath</key>
-    <string>@LOGS@/refresh.log</string>
+    <string>@LOG@</string>
     <key>ProcessType</key>
     <string>Background</string>
 </dict>

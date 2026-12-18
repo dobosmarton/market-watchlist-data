@@ -13,7 +13,7 @@ from wl.export import write_exports
 from wl.http import make_client
 from wl.log import configure_logging
 from wl.marts import build_marts
-from wl.pipeline import Job, run_refresh
+from wl.pipeline import Job, closing_line, run_late_prices, run_refresh
 from wl.settings import Settings
 from wl.sources.gleif import lei_for_isin
 from wl.store import Store
@@ -32,6 +32,8 @@ class What(StrEnum):
     PRICES = Job.PRICES.value
     FINANCIALS = Job.FINANCIALS.value
     STATEMENTS = Job.STATEMENTS.value
+    ESTIMATES = Job.ESTIMATES.value
+    SHORTS = Job.SHORTS.value
     FILINGS = Job.FILINGS.value
     INSIDERS = Job.INSIDERS.value
     CALENDAR = Job.CALENDAR.value
@@ -41,6 +43,8 @@ class What(StrEnum):
     INDUSTRIES = Job.INDUSTRIES.value
     PEERS = Job.PEERS.value
     BENCHMARKS = Job.BENCHMARKS.value
+    TRIALS = Job.TRIALS.value
+    SERIES = Job.SERIES.value
 
 
 @app.callback()
@@ -57,12 +61,46 @@ def _load_watchlist(settings: Settings) -> Watchlist:
 
 
 @app.command()
-def refresh(what: Annotated[What, typer.Argument()] = What.ALL) -> None:
+def refresh(
+    what: Annotated[What, typer.Argument()] = What.ALL,
+    *,
+    stale: Annotated[
+        bool,
+        typer.Option(
+            "--stale",
+            help="With prices: only the companies still without the last weekday's close; "
+            "with every close in, nothing is fetched or rebuilt.",
+        ),
+    ] = False,
+) -> None:
     """Fetch fresh data into the local store; the marts read it from there."""
+    if stale and what is not What.PRICES:
+        msg = "--stale goes with prices only: wl refresh prices --stale"
+        raise typer.BadParameter(msg)
+
     settings = Settings()
-    jobs = None if what is What.ALL else [Job(what)]
-    for report in run_refresh(settings, _load_watchlist(settings), jobs):
+    watchlist = _load_watchlist(settings)
+    if stale:
+        reports = run_late_prices(settings, watchlist, datetime.now(UTC).date())
+        if not reports:
+            typer.echo("every close is in")
+    else:
+        reports = run_refresh(settings, watchlist, None if what is What.ALL else [Job(what)])
+    for report in reports:
         typer.echo("\n".join(report.lines()))
+    typer.echo(closing_line(reports, datetime.now(UTC)))
+
+
+@app.command()
+def status() -> None:
+    """Say how fresh the store is: each raw table's newest fetch and the newest close."""
+    settings = Settings()
+    if settings.storage == "duckdb" and not settings.db_path.exists():
+        typer.echo(f"no store at {settings.db_path} yet: run `wl refresh`")
+        raise typer.Exit(1)
+    with Store.open(settings, read_only=True) as store:
+        fresh = store.freshness()
+    typer.echo("\n".join(fresh.lines()))
 
 
 @app.command()

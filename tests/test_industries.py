@@ -318,7 +318,7 @@ def test_the_benchmarks_job_fetches_only_regions_due(loaded: Store, watchlist: W
 
     regions = {"Europe": None, "US": date(2026, 11, 20), "Japan": date(2025, 1, 10)}
     job = BenchmarksJob(regions=lambda: regions, fetch=fetch, write=loaded.replace_benchmarks,
-                        refresh_days=30, today=TODAY)  # fmt: skip
+                        refresh_days=30, max_age_days=400, today=TODAY)  # fmt: skip
 
     report = job.run(watchlist)
 
@@ -327,6 +327,42 @@ def test_the_benchmarks_job_fetches_only_regions_due(loaded: Store, watchlist: W
     assert report.skipped == {"US": "fetched within 30 days"}
     assert fetched == ["Europe", "Japan"]
     assert report.rows == 2
+
+
+def europe_dated(updated: float, store: Store) -> BenchmarksJob:
+    """Build the job for Europe alone, due, its file updated on Excel day `updated`."""
+    sheet = [["Date updated:", updated], *SHEET_EBITDA[1:]]
+    return BenchmarksJob(
+        regions=lambda: {"Europe": None},
+        fetch=lambda region: damodaran.merge(region, sheet, SHEET_PE, SHEET_SALES),
+        write=store.replace_benchmarks, refresh_days=30, max_age_days=400, today=TODAY,
+    )  # fmt: skip
+
+
+# the Excel day a file was updated, and what the job reports: the regions ok, those failed
+AGES: list[tuple[float, tuple[list[str], dict[str, str]]]] = [
+    (46027.0, (["Europe"], {})),  # 5 Jan 2026, 327 days before TODAY
+    (45662.0, ([], {"Europe": "averages dated 5 Jan 2025: no newer file found"})),
+]
+
+
+@pytest.mark.parametrize(("updated", "outcome"), AGES, ids=["fresh", "older than the limit"])
+def test_a_region_whose_newest_averages_are_too_old_is_reported_as_failed(
+    loaded: Store, watchlist: Watchlist, updated: float, outcome: tuple[list[str], dict[str, str]]
+) -> None:
+    report = europe_dated(updated, loaded).run(watchlist)
+
+    assert (report.ok, report.failed) == outcome
+
+
+def test_a_regions_old_averages_are_kept_until_a_newer_file_comes(
+    loaded: Store, watchlist: Watchlist
+) -> None:
+    europe_dated(45662.0, loaded).run(watchlist)
+
+    assert loaded.query("SELECT DISTINCT as_of FROM raw_industry_benchmarks") == [
+        {"as_of": date(2025, 1, 5)}
+    ]
 
 
 # ---------------------------------------------------------------- the comparison
