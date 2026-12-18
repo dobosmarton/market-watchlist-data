@@ -164,9 +164,10 @@ def test_the_stale_option_goes_with_prices_only(
 ) -> None:
     _command_line_on(monkeypatch, settings, watchlist)
 
-    result = CliRunner().invoke(cli.app, ["refresh", "fx", "--stale"])
+    # the raised error, not its rendering: Typer draws it in a box wrapped at the terminal's width
+    result = CliRunner().invoke(cli.app, ["refresh", "fx", "--stale"], standalone_mode=False)
 
-    assert "--stale goes with prices only" in result.output  # refused before any fetch
+    assert str(result.exception) == "--stale goes with prices only: wl refresh prices --stale"
 
 
 # ---------------------------------------------------------------- the closing line
